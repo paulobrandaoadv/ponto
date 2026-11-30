@@ -1,0 +1,44 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'bulk-attendance-review.ts'), 'utf8');
+const context = { exports: {}, Error };
+vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, context);
+const { confirmAttendanceRecords } = context.exports;
+
+test('confirms all selected records sequentially', async () => {
+  const calls = [];
+  const result = await confirmAttendanceRecords(['a', 'b'], async (id) => {
+    calls.push(id);
+    return { error: null };
+  });
+  assert.deepEqual(calls, ['a', 'b']);
+  assert.deepEqual(Array.from(result.confirmedIds), ['a', 'b']);
+  assert.equal(result.error, null);
+});
+
+test('stops after a review error and reports only confirmed records', async () => {
+  const calls = [];
+  const result = await confirmAttendanceRecords(['a', 'b', 'c'], async (id) => {
+    calls.push(id);
+    return { error: id === 'b' ? { message: 'Já revisada' } : null };
+  });
+  assert.deepEqual(calls, ['a', 'b']);
+  assert.deepEqual(Array.from(result.confirmedIds), ['a']);
+  assert.equal(result.error, 'Já revisada');
+});
+
+test('stops on an unexpected connection error without claiming that record was confirmed', async () => {
+  const calls = [];
+  const result = await confirmAttendanceRecords(['a', 'b'], async (id) => {
+    calls.push(id);
+    throw new Error('Conexão interrompida');
+  });
+  assert.deepEqual(calls, ['a']);
+  assert.deepEqual(Array.from(result.confirmedIds), []);
+  assert.equal(result.error, 'Conexão interrompida');
+});

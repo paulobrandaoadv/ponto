@@ -32,6 +32,7 @@ import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPu
 import { calculateAdvanceSimulation, calculatePaymentCents, parseHourlyRateCents } from '@/lib/report-payment';
 import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt } from '@/lib/employee-receipts';
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
+import { confirmAttendanceRecords } from '@/lib/bulk-attendance-review';
 
 type Employee = {
   id: string;
@@ -185,6 +186,7 @@ const csvField = (value: string) => {
 export default function DashboardPage() {
   const router = useRouter();
   const employeePunchInFlight = useRef(false);
+  const bulkReviewInFlight = useRef(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [attendance, setAttendance] = useState<AttendanceEntry[]>([]);
   const [monthlyOvertimePunches, setMonthlyOvertimePunches] = useState<OvertimePunch[]>([]);
@@ -230,6 +232,7 @@ export default function DashboardPage() {
   const [reportExportType, setReportExportType] = useState<'completa' | 'dia'>('completa');
   const [reportEntries, setReportEntries] = useState<AttendanceEntry[]>([]);
   const [reviewEmployeeId, setReviewEmployeeId] = useState('');
+  const [bulkReviewNeedsReload, setBulkReviewNeedsReload] = useState(false);
   const [employeePunchEvent, setEmployeePunchEvent] = useState<AttendanceEntry['type']>('entrada');
   const [attendanceAlerts, setAttendanceAlerts] = useState<AttendanceAlert[]>([]);
   const [sessionProcessingErrors, setSessionProcessingErrors] = useState<SessionProcessingError[]>([]);
@@ -1219,6 +1222,48 @@ export default function DashboardPage() {
       current.map((item) => item.id === entry.id ? { ...item, status } : item),
     );
     setMessage(status === 'confirmed' ? 'Marcação confirmada.' : 'Marcação rejeitada.');
+    setSaving(false);
+  };
+
+  const handleConfirmFilteredAttendance = async () => {
+    const client = supabase;
+    if (!client) {
+      setErrorMessage('Supabase não está configurado.');
+      return;
+    }
+    if (saving || bulkReviewInFlight.current || bulkReviewNeedsReload || !filteredPendingAttendance.length) return;
+
+    const records = filteredPendingAttendance;
+    const scope = reviewEmployeeId
+      ? `do funcionário ${records[0].employeeName}`
+      : 'de todos os funcionários';
+    if (!window.confirm(`Confirmar ${records.length} marcação(ões) pendente(s) exibida(s) ${scope}?`)) return;
+
+    bulkReviewInFlight.current = true;
+    setSaving(true);
+    setMessage('');
+    setErrorMessage('');
+
+    const { confirmedIds, error } = await confirmAttendanceRecords(
+      records.map((entry) => entry.id),
+      async (id) => client.rpc('review_attendance_record', {
+        p_record_id: id,
+        p_status: 'confirmed',
+      }),
+    );
+    const confirmed = new Set(confirmedIds);
+    setAttendance((current) =>
+      current.map((item) => confirmed.has(item.id) ? { ...item, status: 'confirmed' } : item),
+    );
+    if (error) {
+      setBulkReviewNeedsReload(true);
+      setErrorMessage(
+        `A confirmação em lote foi interrompida: ${error}. ${confirmedIds.length} de ${records.length} marcação(ões) tiveram confirmação comprovada. A situação da marcação interrompida pode ser incerta. Atualize a página e confira os registros antes de tentar novamente.`,
+      );
+    } else {
+      setMessage(`${confirmedIds.length} marcação(ões) confirmada(s).`);
+    }
+    bulkReviewInFlight.current = false;
     setSaving(false);
   };
 
@@ -2891,6 +2936,7 @@ export default function DashboardPage() {
                 <select
                   id="reviewEmployeeId"
                   value={reviewEmployeeId}
+                  disabled={saving}
                   onChange={(event) => setReviewEmployeeId(event.target.value)}
                 >
                   <option value="">Todos os funcionários</option>
@@ -2900,6 +2946,20 @@ export default function DashboardPage() {
                 </select>
               </div>
             </div>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => void handleConfirmFilteredAttendance()}
+              disabled={loading || saving || bulkReviewNeedsReload || filteredPendingAttendance.length === 0}
+              style={{ marginBottom: 16 }}
+            >
+              {bulkReviewInFlight.current
+                ? 'Confirmando marcações... Não feche a página.'
+                : `Confirmar todas as exibidas (${filteredPendingAttendance.length})`}
+            </button>
+            {bulkReviewNeedsReload ? (
+              <p role="alert">Atualize a página e confira os registros antes de confirmar novamente.</p>
+            ) : null}
             <div className="table-wrap review-table-wrap">
               <table>
                 <thead>
