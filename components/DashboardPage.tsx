@@ -196,6 +196,7 @@ export default function DashboardPage() {
   const [workedTo, setWorkedTo] = useState('');
   const [workedPeriod, setWorkedPeriod] = useState<{ from: string; to: string } | null>(null);
   const [workedPeriodError, setWorkedPeriodError] = useState('');
+  const [selectedOvertimeMonth, setSelectedOvertimeMonth] = useState(() => localDate(new Date()).slice(0, 7));
   const [activeView, setActiveView] = useState<'dashboard' | 'point' | 'employees' | 'administrators' | 'approvals' | 'reports' | 'alerts' | 'receipts'>('dashboard');
   const [userEmail, setUserEmail] = useState('');
   const [userRole, setUserRole] = useState('');
@@ -348,12 +349,12 @@ export default function DashboardPage() {
         monthlyOvertimePunches,
         employeeOvertimeSchedule,
         employees[0]?.saturdayUntilNoon || false,
-        localDate(new Date()).slice(0, 7),
+        selectedOvertimeMonth,
       ), error: '' };
     } catch (error) {
       return { result: null, error: error instanceof Error ? error.message : 'Não foi possível calcular as horas extras.' };
     }
-  }, [monthlyOvertimePunches, employeeOvertimeSchedule, employees]);
+  }, [monthlyOvertimePunches, employeeOvertimeSchedule, employees, selectedOvertimeMonth]);
   const monthlyOvertime = overtimeCalculation.result;
   const totalMonthlyOvertimeMinutes =
     monthlyOvertime ? monthlyOvertime.confirmedMinutes + monthlyOvertime.pendingMinutes : 0;
@@ -2150,11 +2151,11 @@ export default function DashboardPage() {
               <span>
                 {isDailyWorker ? workedPeriod
                   ? `${workedPeriod.from.split('-').reverse().join('/')} a ${workedPeriod.to.split('-').reverse().join('/')}`
-                  : 'Todo o histórico' : new Date().toLocaleDateString('pt-BR', {
-                  month: 'long',
-                  year: 'numeric',
-                  timeZone: ATTENDANCE_TIME_ZONE,
-                })}
+                  : 'Todo o histórico' : new Intl.DateTimeFormat('pt-BR', {
+                    month: 'long',
+                    year: 'numeric',
+                    timeZone: ATTENDANCE_TIME_ZONE,
+                  }).format(new Date(`${selectedOvertimeMonth}-01T12:00:00Z`))}
               </span>
             </div>
             {overtimeLoadError || (!isDailyWorker && overtimeCalculation.error) ? (
@@ -2164,6 +2165,31 @@ export default function DashboardPage() {
                 <strong className="employee-overtime-total">
                   {loading ? 'Carregando...' : formatOvertimeMinutes(isDailyWorker ? displayedWorkedHours.totalMinutes : totalMonthlyOvertimeMinutes)}
                 </strong>
+                {!isDailyWorker ? (
+                  <div className="employee-hours-filter">
+                    <div className="field">
+                      <label htmlFor="overtime-month">Consultar horas extras do mês</label>
+                      <input
+                        id="overtime-month"
+                        type="month"
+                        value={selectedOvertimeMonth}
+                        max={localDate(new Date()).slice(0, 7)}
+                        disabled={loading}
+                        onChange={(event) => {
+                          const month = event.target.value;
+                          if (month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) &&
+                            month <= localDate(new Date()).slice(0, 7)) {
+                            setSelectedOvertimeMonth(month);
+                          }
+                        }}
+                      />
+                    </div>
+                    <p className="subtle">
+                      O mês atual é separado automaticamente. Selecione um mês anterior para consultar o histórico.
+                      As marcações são preservadas; meses anteriores podem ser recalculados quando uma marcação é revisada.
+                    </p>
+                  </div>
+                ) : null}
                 {isDailyWorker ? (
                   <form className="employee-hours-filter" onSubmit={(event) => {
                     event.preventDefault();
