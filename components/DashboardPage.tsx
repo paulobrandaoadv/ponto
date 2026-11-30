@@ -32,7 +32,7 @@ import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPu
 import { calculateAdvanceSimulation, calculatePaymentCents, parseHourlyRateCents } from '@/lib/report-payment';
 import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt } from '@/lib/employee-receipts';
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
-import { confirmAttendanceRecords } from '@/lib/bulk-attendance-review';
+import { confirmAttendanceRecords, selectedAttendanceRecords } from '@/lib/bulk-attendance-review';
 
 type Employee = {
   id: string;
@@ -232,6 +232,7 @@ export default function DashboardPage() {
   const [reportExportType, setReportExportType] = useState<'completa' | 'dia'>('completa');
   const [reportEntries, setReportEntries] = useState<AttendanceEntry[]>([]);
   const [reviewEmployeeId, setReviewEmployeeId] = useState('');
+  const [selectedReviewIds, setSelectedReviewIds] = useState<Set<string>>(new Set());
   const [bulkReviewNeedsReload, setBulkReviewNeedsReload] = useState(false);
   const [employeePunchEvent, setEmployeePunchEvent] = useState<AttendanceEntry['type']>('entrada');
   const [attendanceAlerts, setAttendanceAlerts] = useState<AttendanceAlert[]>([]);
@@ -257,6 +258,10 @@ export default function DashboardPage() {
   const filteredPendingAttendance = useMemo(
     () => pendingAttendance.filter((entry) => !reviewEmployeeId || entry.employeeId === reviewEmployeeId),
     [pendingAttendance, reviewEmployeeId],
+  );
+  const selectedPendingAttendance = useMemo(
+    () => selectedAttendanceRecords(filteredPendingAttendance, selectedReviewIds),
+    [filteredPendingAttendance, selectedReviewIds],
   );
   const isManager = userRole === 'admin' || userRole === 'gestor';
   const isAdmin = userRole === 'admin';
@@ -1221,23 +1226,29 @@ export default function DashboardPage() {
     setAttendance((current) =>
       current.map((item) => item.id === entry.id ? { ...item, status } : item),
     );
+    setSelectedReviewIds((current) => {
+      const next = new Set(current);
+      next.delete(entry.id);
+      return next;
+    });
     setMessage(status === 'confirmed' ? 'Marcação confirmada.' : 'Marcação rejeitada.');
     setSaving(false);
   };
 
-  const handleConfirmFilteredAttendance = async () => {
+  const handleConfirmFilteredAttendance = async (selection: 'selected' | 'all') => {
     const client = supabase;
     if (!client) {
       setErrorMessage('Supabase não está configurado.');
       return;
     }
-    if (saving || bulkReviewInFlight.current || bulkReviewNeedsReload || !filteredPendingAttendance.length) return;
+    const records = selection === 'selected' ? selectedPendingAttendance : filteredPendingAttendance;
+    if (saving || bulkReviewInFlight.current || bulkReviewNeedsReload || !records.length) return;
 
-    const records = filteredPendingAttendance;
     const scope = reviewEmployeeId
       ? `do funcionário ${records[0].employeeName}`
       : 'de todos os funcionários';
-    if (!window.confirm(`Confirmar ${records.length} marcação(ões) pendente(s) exibida(s) ${scope}?`)) return;
+    const description = selection === 'selected' ? 'selecionada(s)' : 'exibida(s)';
+    if (!window.confirm(`Confirmar ${records.length} marcação(ões) pendente(s) ${description} ${scope}?`)) return;
 
     bulkReviewInFlight.current = true;
     setSaving(true);
@@ -1255,6 +1266,7 @@ export default function DashboardPage() {
     setAttendance((current) =>
       current.map((item) => confirmed.has(item.id) ? { ...item, status: 'confirmed' } : item),
     );
+    setSelectedReviewIds((current) => new Set(Array.from(current).filter((id) => !confirmed.has(id))));
     if (error) {
       setBulkReviewNeedsReload(true);
       setErrorMessage(
@@ -2937,7 +2949,10 @@ export default function DashboardPage() {
                   id="reviewEmployeeId"
                   value={reviewEmployeeId}
                   disabled={saving}
-                  onChange={(event) => setReviewEmployeeId(event.target.value)}
+                  onChange={(event) => {
+                    setReviewEmployeeId(event.target.value);
+                    setSelectedReviewIds(new Set());
+                  }}
                 >
                   <option value="">Todos os funcionários</option>
                   {employees.map((employee) => (
@@ -2946,17 +2961,28 @@ export default function DashboardPage() {
                 </select>
               </div>
             </div>
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => void handleConfirmFilteredAttendance()}
-              disabled={loading || saving || bulkReviewNeedsReload || filteredPendingAttendance.length === 0}
-              style={{ marginBottom: 16 }}
-            >
-              {bulkReviewInFlight.current
-                ? 'Confirmando marcações... Não feche a página.'
-                : `Confirmar todas as exibidas (${filteredPendingAttendance.length})`}
-            </button>
+            <p className="subtle">Marque as caixas ao lado dos funcionários para escolher as marcações. Alterar o filtro limpa a seleção.</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => void handleConfirmFilteredAttendance('selected')}
+                disabled={loading || saving || bulkReviewNeedsReload || selectedPendingAttendance.length === 0}
+              >
+                Confirmar selecionadas ({selectedPendingAttendance.length})
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => void handleConfirmFilteredAttendance('all')}
+                disabled={loading || saving || bulkReviewNeedsReload || filteredPendingAttendance.length === 0}
+              >
+                Confirmar todas as exibidas ({filteredPendingAttendance.length})
+              </button>
+            </div>
+            {bulkReviewInFlight.current ? (
+              <p role="status">Confirmando marcações... Não feche a página.</p>
+            ) : null}
             {bulkReviewNeedsReload ? (
               <p role="alert">Atualize a página e confira os registros antes de confirmar novamente.</p>
             ) : null}
@@ -2977,7 +3003,27 @@ export default function DashboardPage() {
                 <tbody>
                   {filteredPendingAttendance.map((entry) => (
                     <tr key={entry.id}>
-                      <td>{entry.employeeName}</td>
+                      <td>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'inherit', font: 'inherit' }}>
+                          <input
+                            type="checkbox"
+                            checked={selectedReviewIds.has(entry.id)}
+                            disabled={saving || bulkReviewNeedsReload}
+                            aria-label={`Selecionar ${entry.employeeName}, ${displayEventType(entry.type)}, ${entry.date} às ${entry.time}`}
+                            onChange={(event) => {
+                              const checked = event.target.checked;
+                              setSelectedReviewIds((current) => {
+                                const next = new Set(current);
+                                if (checked) next.add(entry.id);
+                                else next.delete(entry.id);
+                                return next;
+                              });
+                            }}
+                            style={{ width: 18, height: 18, padding: 0, flexShrink: 0, cursor: 'pointer' }}
+                          />
+                          {entry.employeeName}
+                        </label>
+                      </td>
                       <td>{entry.date}</td>
                       <td>{entry.time}</td>
                       <td>{displayEventType(entry.type)}</td>

@@ -8,7 +8,19 @@ const ts = require('typescript');
 const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'bulk-attendance-review.ts'), 'utf8');
 const context = { exports: {}, Error };
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, context);
-const { confirmAttendanceRecords } = context.exports;
+const { confirmAttendanceRecords, selectedAttendanceRecords } = context.exports;
+
+test('only visible selected records are sent for confirmation', async () => {
+  const visible = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const selected = selectedAttendanceRecords(visible, new Set(['a', 'c', 'hidden']));
+  const calls = [];
+  await confirmAttendanceRecords(Array.from(selected, (entry) => entry.id), async (id) => {
+    calls.push(id);
+    return { error: null };
+  });
+  assert.deepEqual(calls, ['a', 'c']);
+  assert.equal(selectedAttendanceRecords(visible, new Set()).length, 0);
+});
 
 test('confirms all selected records sequentially', async () => {
   const calls = [];

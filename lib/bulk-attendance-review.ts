@@ -1,3 +1,7 @@
+export function selectedAttendanceRecords<T extends { id: string }>(records: T[], selectedIds: Set<string>) {
+  return records.filter((record) => selectedIds.has(record.id));
+}
+
 export async function confirmAttendanceRecords(
   recordIds: string[],
   confirmRecord: (id: string) => Promise<{ error: { message: string } | null }>,
