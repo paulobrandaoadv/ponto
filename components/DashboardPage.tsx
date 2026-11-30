@@ -263,6 +263,14 @@ export default function DashboardPage() {
     () => selectedAttendanceRecords(filteredPendingAttendance, selectedReviewIds),
     [filteredPendingAttendance, selectedReviewIds],
   );
+  useEffect(() => {
+    const clearTimesheetPrint = () => document.body.classList.remove('print-timesheet');
+    window.addEventListener('afterprint', clearTimesheetPrint);
+    return () => {
+      window.removeEventListener('afterprint', clearTimesheetPrint);
+      clearTimesheetPrint();
+    };
+  }, []);
   const isManager = userRole === 'admin' || userRole === 'gestor';
   const isAdmin = userRole === 'admin';
   const isEmployee = userRole === 'funcionario';
@@ -974,6 +982,16 @@ export default function DashboardPage() {
     downloadLink.download = `anbelo-ponto${typeSuffix}${employeeSuffix}_${reportFrom}_${reportTo}.csv`;
     downloadLink.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handlePrintTimesheet = () => {
+    document.body.classList.add('print-timesheet');
+    try {
+      window.print();
+    } catch (error) {
+      document.body.classList.remove('print-timesheet');
+      setErrorMessage(`Não foi possível abrir a impressão: ${error instanceof Error ? error.message : 'erro desconhecido'}.`);
+    }
   };
 
   const handleEmployeeSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -3577,13 +3595,19 @@ export default function DashboardPage() {
                 </section>
               ) : null}
               {isAdmin && reportTimesheet ? (
-                <div style={{ marginTop: 22 }}>
+                <div className="timesheet-print" style={{ marginTop: 22 }}>
                   <h3>Quadro de marcações por jornada</h3>
+                  <p className="timesheet-print-period">
+                    Período: {reportFrom.split('-').reverse().join('/')} a {reportTo.split('-').reverse().join('/')}
+                  </p>
                   <p className="subtle">
                     Cada linha pertence à data da entrada. Horários de outros dias incluem a data real;
                     vários intervalos aparecem na mesma célula. * indica marcação pendente.
-                    Marcações rejeitadas não entram no quadro, mas permanecem no extrato abaixo.
+                    Marcações rejeitadas não entram no quadro; consulte o extrato detalhado para vê-las.
                   </p>
+                  <button type="button" className="btn secondary timesheet-print-button" onClick={handlePrintTimesheet}>
+                    Imprimir quadro / salvar como PDF
+                  </button>
                   <div className="table-wrap">
                     <table>
                       <thead>

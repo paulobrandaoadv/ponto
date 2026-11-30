@@ -1110,6 +1110,14 @@ th {
   }
 }
 
+.timesheet-print-period {
+  display: none;
+}
+
+.timesheet-print-button {
+  margin-bottom: 16px;
+}
+
 @media print {
   @page {
     size: A4 portrait;
@@ -1124,10 +1132,10 @@ th {
     background: #fff !important;
   }
 
-  body:has(.employee-payment-print) .sidebar,
-  body:has(.employee-payment-print) .main-panel > :not(.panel:has(.employee-payment-print)),
-  body:has(.employee-payment-print) .main-panel > .panel:has(.employee-payment-print) > :not(.employee-payment-section),
-  body:has(.employee-payment-print) .employee-payment-section > :not(.employee-payment-print) {
+  body:not(.print-timesheet):has(.employee-payment-print) .sidebar,
+  body:not(.print-timesheet):has(.employee-payment-print) .main-panel > :not(.panel:has(.employee-payment-print)),
+  body:not(.print-timesheet):has(.employee-payment-print) .main-panel > .panel:has(.employee-payment-print) > :not(.employee-payment-section),
+  body:not(.print-timesheet):has(.employee-payment-print) .employee-payment-section > :not(.employee-payment-print) {
     display: none !important;
   }
 
@@ -1168,6 +1176,47 @@ th {
   }
 
   .employee-payment-print tr {
+    break-inside: avoid;
+  }
+
+  body.print-timesheet .sidebar,
+  body.print-timesheet .main-panel > :not(.panel:has(.timesheet-print)),
+  body.print-timesheet .main-panel > .panel:has(.timesheet-print) > :not(.timesheet-print),
+  body.print-timesheet .timesheet-print-button {
+    display: none !important;
+  }
+
+  body.print-timesheet .app-shell,
+  body.print-timesheet .main-panel,
+  body.print-timesheet .main-panel > .panel:has(.timesheet-print) {
+    display: block;
+    width: auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  body.print-timesheet .timesheet-print {
+    margin: 0 !important;
+    font-size: 9pt;
+  }
+
+  body.print-timesheet .timesheet-print-period {
+    display: block;
+  }
+
+  body.print-timesheet .timesheet-print .table-wrap {
+    overflow: visible;
+  }
+
+  body.print-timesheet .timesheet-print table {
+    min-width: 0 !important;
+    width: 100%;
+    font-size: 8pt;
+  }
+
+  body.print-timesheet .timesheet-print tr {
     break-inside: avoid;
   }
 
