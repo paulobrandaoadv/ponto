@@ -28,7 +28,7 @@ import { cpfDigits, cpfSearchPattern, displayCpf, formatCpfInput, sameCpf } from
 import { calculateWorkedHours, filterWorkedDays, getEmployeePunchEvent, getWorkIntervals } from '@/lib/attendance-worked';
 import { dashboardPeople } from '@/lib/dashboard-people';
 import { calculateReportOvertime } from '@/lib/report-overtime';
-import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch } from '@/lib/report-timesheet';
+import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, summarizeTimesheetHours } from '@/lib/report-timesheet';
 import { calculateAdvanceSimulation, calculatePaymentCents, parseHourlyRateCents } from '@/lib/report-payment';
 import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt } from '@/lib/employee-receipts';
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
@@ -290,6 +290,10 @@ export default function DashboardPage() {
   const paymentReportAnomalies = paymentReportEmployee && reportTimesheet
     ? reportTimesheet.anomalies.filter((item) => item.employee.id === paymentReportEmployee.id)
     : [];
+  const timesheetHours = useMemo(
+    () => reportTimesheet ? summarizeTimesheetHours(reportTimesheet) : [],
+    [reportTimesheet],
+  );
 
   useEffect(() => {
     if (linkingEmployeeId || resettingPasswordEmployeeId) {
@@ -3605,13 +3609,18 @@ export default function DashboardPage() {
                     vários intervalos aparecem na mesma célula. * indica marcação pendente.
                     Marcações rejeitadas não entram no quadro; consulte o extrato detalhado para vê-las.
                   </p>
+                  <p className="subtle">
+                    As horas descontam os intervalos e incluem jornadas com marcações pendentes.
+                    Jornadas em aberto não entram nos totais. Jornadas iniciadas no período são somadas integralmente,
+                    mesmo quando terminam depois da data final.
+                  </p>
                   <button type="button" className="btn secondary timesheet-print-button" onClick={handlePrintTimesheet}>
                     Imprimir quadro / salvar como PDF
                   </button>
                   <div className="table-wrap">
                     <table>
                       <thead>
-                        <tr><th>Funcionário</th><th>Data</th><th>Entrada</th><th>Saída intervalo</th><th>Retorno</th><th>Saída definitiva</th></tr>
+                        <tr><th>Funcionário</th><th>Data</th><th>Entrada</th><th>Saída intervalo</th><th>Retorno</th><th>Saída definitiva</th><th>Horas trabalhadas</th></tr>
                       </thead>
                       <tbody>
                         {reportTimesheet.rows.map((row, index) => (
@@ -3622,14 +3631,29 @@ export default function DashboardPage() {
                             <td>{row.breakStarts.length ? row.breakStarts.map((punch, i) => <div key={punch.id || i}>{formatReportTimesheetPunch(punch, row.date)}</div>) : '—'}</td>
                             <td>{row.breakEnds.length ? row.breakEnds.map((punch, i) => <div key={punch.id || i}>{formatReportTimesheetPunch(punch, row.date)}</div>) : '—'}</td>
                             <td>{row.exit ? formatReportTimesheetPunch(row.exit, row.date) : '—'}</td>
+                            <td>{row.workedMinutes === null ? 'Em aberto' : `${formatOvertimeMinutes(row.workedMinutes)}${row.pending ? ' *' : ''}`}</td>
                           </tr>
                         ))}
                         {reportTimesheet.rows.length === 0 ? (
-                          <tr><td colSpan={6} className="empty">Nenhuma jornada encontrada pela data de entrada no período.</td></tr>
+                          <tr><td colSpan={7} className="empty">Nenhuma jornada encontrada pela data de entrada no período.</td></tr>
                         ) : null}
                       </tbody>
                     </table>
                   </div>
+                  {timesheetHours.length ? (
+                    <div className="timesheet-totals">
+                      <h4>Total de horas no período por funcionário</h4>
+                      <ul>
+                        {timesheetHours.map((total) => (
+                          <li key={total.employee.id}>
+                            <strong>{total.employee.name}:</strong>{' '}
+                            {total.completed ? formatOvertimeMinutes(total.workedMinutes) : 'Nenhuma jornada encerrada'}
+                            {total.open ? ` (${total.open} jornada(s) em aberto não incluída(s))` : ''}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                   {reportTimesheet.anomalies.length ? (
                     <div className="employee-overtime-error" role="alert">
                       <p>As seguintes marcações não formam uma sequência válida e precisam de revisão:</p>

@@ -23,7 +23,7 @@ const { calculateReportOvertime } = load('report-overtime', {
   './attendance-time': time, './attendance-worked': worked, './attendance-overtime': overtime,
 });
 const { calculatePaymentCents } = load('report-payment');
-const { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch } = load('report-timesheet', {
+const { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, summarizeTimesheetHours } = load('report-timesheet', {
   './attendance-time': time, './attendance-worked': worked,
 });
 const employee = (id, modalidade) => ({
@@ -138,4 +138,23 @@ test('timesheet preserves multiple breaks, open shifts and flags inconsistent pu
   assert.deepEqual(exported[2], ['a', '10/11/2026', '17:00', '', '', '', 'Inconsistente: entrada (Confirmada)']);
   assert.deepEqual(exported[3], ['b', '10/11/2026', '', '07:00', '', '', 'Inconsistente: saida_almoco (Confirmada)']);
   assert.throws(() => buildReportTimesheet([], punches, '2026-11-10', '2026-11-10'), /funcionário que não foi carregado/);
+});
+
+test('timesheet totals group complete shifts by employee and leave open shifts out', () => {
+  const employees = [employee('a', 'diarista'), employee('b', 'mensalista'), employee('c', 'diarista')];
+  const punches = [
+    ...shift('a', ['2026-11-10T11:00:00Z', '2026-11-10T15:00:00Z', '2026-11-10T16:00:00Z', '2026-11-10T20:00:00Z']),
+    { employeeId: 'a', type: 'entrada', recordedAt: '2026-11-10T21:00:00Z', status: 'confirmed' },
+    { employeeId: 'a', type: 'saida', recordedAt: '2026-11-10T23:00:00Z', status: 'pending' },
+    ...shift('b', ['2026-11-11T00:00:00Z', '2026-11-11T03:00:00Z', '2026-11-11T04:30:00Z', '2026-11-11T09:00:00Z']),
+    { employeeId: 'c', type: 'entrada', recordedAt: '2026-11-10T11:00:00Z', status: 'confirmed' },
+  ];
+  const timesheet = buildReportTimesheet(employees, punches, '2026-11-10', '2026-11-10');
+  assert.deepEqual(plain(timesheet.rows.map((row) => [row.employee.id, row.workedMinutes, row.pending])), [
+    ['a', 480, false], ['a', 120, true], ['b', 450, false], ['c', null, false],
+  ]);
+  assert.deepEqual(plain(summarizeTimesheetHours(timesheet).map((total) =>
+    [total.employee.id, total.workedMinutes, total.completed, total.open])), [
+    ['a', 600, 2, 0], ['b', 450, 1, 0], ['c', 0, 0, 1],
+  ]);
 });

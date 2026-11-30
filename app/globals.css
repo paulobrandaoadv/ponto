@@ -1216,6 +1216,14 @@ th {
     font-size: 8pt;
   }
 
+  body.print-timesheet .timesheet-print th,
+  body.print-timesheet .timesheet-print td {
+    padding: 6px 4px;
+    font-size: 8pt;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   body.print-timesheet .timesheet-print tr {
     break-inside: avoid;
   }

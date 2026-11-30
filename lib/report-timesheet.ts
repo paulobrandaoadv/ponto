@@ -75,6 +75,29 @@ export function buildReportTimesheet(
   return { rows, anomalies };
 }
 
+export function summarizeTimesheetHours(timesheet: ReturnType<typeof buildReportTimesheet>) {
+  const totals = new Map<string, {
+    employee: ReportEmployee;
+    workedMinutes: number;
+    completed: number;
+    open: number;
+  }>();
+  for (const row of timesheet.rows) {
+    let total = totals.get(row.employee.id);
+    if (!total) {
+      total = { employee: row.employee, workedMinutes: 0, completed: 0, open: 0 };
+      totals.set(row.employee.id, total);
+    }
+    if (row.workedMinutes === null) {
+      total.open++;
+    } else {
+      total.workedMinutes += row.workedMinutes;
+      total.completed++;
+    }
+  }
+  return Array.from(totals.values()).sort((a, b) => a.employee.name.localeCompare(b.employee.name));
+}
+
 export function buildTimesheetExportRows(timesheet: ReturnType<typeof buildReportTimesheet>) {
   const headers = ['Funcionário', 'Data', 'Entrada', 'Saída intervalo', 'Retorno', 'Saída definitiva', 'Situação'];
   const rows = timesheet.rows.map((row) => {
