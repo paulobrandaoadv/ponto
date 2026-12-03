@@ -7,6 +7,7 @@ import FaceCamera from '@/components/FaceCamera';
 import NetworkStatusBanner from '@/components/NetworkStatusBanner';
 import PasswordInput from '@/components/PasswordInput';
 import EmployeeReceipts from '@/components/EmployeeReceipts';
+import EmployeeHourlyEstimate from '@/components/EmployeeHourlyEstimate';
 import {
   calculateMonthlyOvertime,
   DEFAULT_WORK_SCHEDULE,
@@ -180,6 +181,7 @@ export default function DashboardPage() {
   const [workedTo, setWorkedTo] = useState('');
   const [workedPeriod, setWorkedPeriod] = useState<{ from: string; to: string } | null>(null);
   const [workedPeriodError, setWorkedPeriodError] = useState('');
+  const [employeeHourlyRate, setEmployeeHourlyRate] = useState('');
   const [selectedOvertimeMonth, setSelectedOvertimeMonth] = useState(() => localDate(new Date()).slice(0, 7));
   const [activeView, setActiveView] = useState<'dashboard' | 'point' | 'employees' | 'administrators' | 'approvals' | 'reports' | 'alerts' | 'receipts'>('dashboard');
   const [userEmail, setUserEmail] = useState('');
@@ -2253,6 +2255,13 @@ export default function DashboardPage() {
                     </div>
                     <p className="subtle">A consulta não apaga horas nem registra pagamento ou fechamento.</p>
                   </form>
+                ) : null}
+                {isDailyWorker && !loading ? (
+                  <EmployeeHourlyEstimate
+                    totalMinutes={displayedWorkedHours.totalMinutes}
+                    hourlyRate={employeeHourlyRate}
+                    onHourlyRateChange={setEmployeeHourlyRate}
+                  />
                 ) : null}
                 {!loading && (isDailyWorker ? displayedWorkedHours.days : monthlyOvertime?.days || []).length > 0 ? (
                   <div className="employee-overtime-days">
