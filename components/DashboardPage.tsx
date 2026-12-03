@@ -32,7 +32,7 @@ import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPu
 import { calculateAdvanceSimulation, calculatePaymentCents, parseHourlyRateCents } from '@/lib/report-payment';
 import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt } from '@/lib/employee-receipts';
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
-import { confirmAttendanceRecords, selectedAttendanceRecords } from '@/lib/bulk-attendance-review';
+import { confirmAttendanceRecords, filterAttendanceForReview, selectedAttendanceRecords } from '@/lib/bulk-attendance-review';
 
 type Employee = {
   id: string;
@@ -235,6 +235,7 @@ export default function DashboardPage() {
   const [reportExportType, setReportExportType] = useState<'completa' | 'dia'>('completa');
   const [reportEntries, setReportEntries] = useState<AttendanceEntry[]>([]);
   const [reviewEmployeeId, setReviewEmployeeId] = useState('');
+  const [reviewDate, setReviewDate] = useState('');
   const [selectedReviewIds, setSelectedReviewIds] = useState<Set<string>>(new Set());
   const [bulkReviewNeedsReload, setBulkReviewNeedsReload] = useState(false);
   const [employeePunchEvent, setEmployeePunchEvent] = useState<AttendanceEntry['type']>('entrada');
@@ -261,8 +262,8 @@ export default function DashboardPage() {
     [attendance],
   );
   const filteredPendingAttendance = useMemo(
-    () => pendingAttendance.filter((entry) => !reviewEmployeeId || entry.employeeId === reviewEmployeeId),
-    [pendingAttendance, reviewEmployeeId],
+    () => filterAttendanceForReview(pendingAttendance, reviewEmployeeId, reviewDate),
+    [pendingAttendance, reviewDate, reviewEmployeeId],
   );
   const selectedPendingAttendance = useMemo(
     () => selectedAttendanceRecords(filteredPendingAttendance, selectedReviewIds),
@@ -3057,8 +3058,36 @@ export default function DashboardPage() {
                   ))}
                 </select>
               </div>
+              <div className="field">
+                <label htmlFor="reviewDate">Data da marcação</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    id="reviewDate"
+                    type="date"
+                    value={reviewDate}
+                    disabled={saving}
+                    onChange={(event) => {
+                      setReviewDate(event.target.value);
+                      setSelectedReviewIds(new Set());
+                    }}
+                  />
+                  {reviewDate ? (
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      disabled={saving}
+                      onClick={() => {
+                        setReviewDate('');
+                        setSelectedReviewIds(new Set());
+                      }}
+                    >
+                      Todas
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             </div>
-            <p className="subtle">Marque as caixas ao lado dos funcionários para escolher as marcações. Alterar o filtro limpa a seleção.</p>
+            <p className="subtle">Use os filtros de funcionário e data. Marque as caixas ao lado dos registros para escolher as marcações. Alterar qualquer filtro limpa a seleção.</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
               <button
                 type="button"
@@ -3158,8 +3187,8 @@ export default function DashboardPage() {
                   {!loading && filteredPendingAttendance.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="empty">
-                        {reviewEmployeeId
-                          ? 'Não há marcações pendentes para este funcionário.'
+                        {reviewEmployeeId || reviewDate
+                          ? 'Não há marcações pendentes para os filtros selecionados.'
                           : 'Não há marcações pendentes para revisar.'}
                       </td>
                     </tr>

@@ -1,3 +1,14 @@
+export function filterAttendanceForReview<T extends { employeeId: string; date: string }>(
+  records: T[],
+  employeeId: string,
+  date: string,
+) {
+  return records.filter((record) =>
+    (!employeeId || record.employeeId === employeeId) &&
+    (!date || record.date === date),
+  );
+}
+
 export function selectedAttendanceRecords<T extends { id: string }>(records: T[], selectedIds: Set<string>) {
   return records.filter((record) => selectedIds.has(record.id));
 }

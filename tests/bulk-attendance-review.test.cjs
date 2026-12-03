@@ -8,7 +8,27 @@ const ts = require('typescript');
 const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'bulk-attendance-review.ts'), 'utf8');
 const context = { exports: {}, Error };
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, context);
-const { confirmAttendanceRecords, selectedAttendanceRecords } = context.exports;
+const { confirmAttendanceRecords, filterAttendanceForReview, selectedAttendanceRecords } = context.exports;
+
+test('filters pending records by selected date and employee', () => {
+  const records = [
+    { id: 'a', employeeId: 'ana', date: '2026-12-03' },
+    { id: 'b', employeeId: 'ana', date: '2026-12-04' },
+    { id: 'c', employeeId: 'bruna', date: '2026-12-03' },
+  ];
+  assert.deepEqual(
+    filterAttendanceForReview(records, 'ana', '2026-12-03').map((record) => record.id),
+    ['a'],
+  );
+  assert.deepEqual(
+    filterAttendanceForReview(records, '', '2026-12-03').map((record) => record.id),
+    ['a', 'c'],
+  );
+  assert.deepEqual(
+    filterAttendanceForReview(records, '', '').map((record) => record.id),
+    ['a', 'b', 'c'],
+  );
+});
 
 test('only visible selected records are sent for confirmation', async () => {
   const visible = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
