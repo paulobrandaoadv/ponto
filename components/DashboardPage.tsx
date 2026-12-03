@@ -159,6 +159,17 @@ const displayAlertStatus = (status: AttendanceAlert['status']) => ({
   resolved: 'Resolvido',
 }[status]);
 
+const clearManualAttendanceInputs = (form: HTMLFormElement) => {
+  const type = form.elements.namedItem('type');
+  if (type instanceof HTMLSelectElement) type.value = 'entrada';
+  const time = form.elements.namedItem('time');
+  if (time instanceof HTMLInputElement) time.value = localTime(new Date());
+  const location = form.elements.namedItem('location');
+  if (location instanceof HTMLInputElement) location.value = '';
+  const notes = form.elements.namedItem('notes');
+  if (notes instanceof HTMLTextAreaElement) notes.value = '';
+};
+
 const normalizeShift = (shift: string | null) =>
   shift?.toLowerCase() === 'flex' || shift?.toLowerCase() === 'flexível'
     ? 'Flexível'
@@ -236,6 +247,8 @@ export default function DashboardPage() {
   const [reportEntries, setReportEntries] = useState<AttendanceEntry[]>([]);
   const [reviewEmployeeId, setReviewEmployeeId] = useState('');
   const [reviewDate, setReviewDate] = useState('');
+  const [manualAttendanceEmployeeId, setManualAttendanceEmployeeId] = useState('');
+  const [manualAttendanceDate, setManualAttendanceDate] = useState(() => localDate(new Date()));
   const [selectedReviewIds, setSelectedReviewIds] = useState<Set<string>>(new Set());
   const [bulkReviewNeedsReload, setBulkReviewNeedsReload] = useState(false);
   const [employeePunchEvent, setEmployeePunchEvent] = useState<AttendanceEntry['type']>('entrada');
@@ -383,6 +396,13 @@ export default function DashboardPage() {
     if (peopleDialog && dialog && !dialog.open) dialog.showModal();
     if (!peopleDialog && dialog?.open) dialog.close();
   }, [peopleDialog]);
+
+  useEffect(() => {
+    if (activeView !== 'point') {
+      setManualAttendanceEmployeeId('');
+      setManualAttendanceDate(localDate(new Date()));
+    }
+  }, [activeView]);
 
   useEffect(() => {
     setEmployeeStartsNewShift(false);
@@ -1704,7 +1724,7 @@ export default function DashboardPage() {
       setMessage('Marcação salva no Supabase como pendente de confirmação.');
     }
     setSaving(false);
-    form.reset();
+    clearManualAttendanceInputs(form);
   };
 
   const handleLinkEmployeeAccount = async (event: FormEvent<HTMLFormElement>) => {
@@ -2471,7 +2491,13 @@ export default function DashboardPage() {
                     <>
                       <div className="field">
                         <label htmlFor="employeeId">Funcionário</label>
-                        <select id="employeeId" name="employeeId" required>
+                        <select
+                          id="employeeId"
+                          name="employeeId"
+                          value={manualAttendanceEmployeeId}
+                          onChange={(event) => setManualAttendanceEmployeeId(event.target.value)}
+                          required
+                        >
                           <option value="">Selecione</option>
                           {employees.filter((employee) => employee.status !== 'Arquivado').map((employee) => (
                             <option key={employee.id} value={employee.id}>{employee.name}</option>
@@ -2491,7 +2517,14 @@ export default function DashboardPage() {
 
                       <div className="field">
                         <label htmlFor="date">Data</label>
-                        <input id="date" name="date" type="date" defaultValue={localDate(new Date())} required />
+                        <input
+                          id="date"
+                          name="date"
+                          type="date"
+                          value={manualAttendanceDate}
+                          onChange={(event) => setManualAttendanceDate(event.target.value)}
+                          required
+                        />
                       </div>
 
                       <div className="field">
@@ -2532,7 +2565,16 @@ export default function DashboardPage() {
                       >
                         {saving ? 'Salvando...' : 'Salvar marcação'}
                       </button>
-                      <button type="reset" className="btn secondary">Limpar</button>
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        onClick={(event) => {
+                          const form = event.currentTarget.form;
+                          if (form) clearManualAttendanceInputs(form);
+                        }}
+                      >
+                        Limpar outros campos
+                      </button>
                     </>
                   )}
                 </div>
