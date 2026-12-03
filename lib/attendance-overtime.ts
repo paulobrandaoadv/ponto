@@ -12,6 +12,7 @@ export type OvertimePunch = {
   type: string;
   recordedAt: string;
   status: string;
+  startsNewShift?: boolean;
 };
 
 export type MonthlyOvertime = {

@@ -110,6 +110,51 @@ test('consecutive entries are flagged without creating a duplicate session', () 
   assert.equal(result.totalMinutes, 480);
 });
 
+test('an explicitly marked new entry separates an unfinished shift without inventing an exit', () => {
+  const punches = [
+    punch('entrada', '2026-12-01T11:00:00Z'),
+    punch('saida_almoco', '2026-12-01T15:00:00Z'),
+    { ...punch('entrada', '2026-12-02T11:00:00Z'), startsNewShift: true },
+    punch('saida_almoco', '2026-12-02T15:00:00Z'),
+    punch('retorno_almoco', '2026-12-02T16:00:00Z'),
+    punch('saida', '2026-12-02T21:00:00Z'),
+  ];
+  const result = collectWorkShifts(punches);
+  assert.equal(result.incompleteShifts.length, 1);
+  assert.equal(result.incompleteShifts[0].length, 2);
+  assert.equal(result.shifts.length, 1);
+  assert.equal(calculateWorkedHours(punches).totalMinutes, 540);
+  assert.equal(result.incomplete, 1);
+});
+
+test('a later correction restores the old shift while preserving the explicit boundary', () => {
+  const punches = [
+    punch('entrada', '2026-12-01T11:00:00Z'),
+    punch('saida_almoco', '2026-12-01T15:00:00Z'),
+    punch('retorno_almoco', '2026-12-01T16:00:00Z'),
+    punch('saida', '2026-12-01T21:00:00Z'),
+    { ...punch('entrada', '2026-12-02T11:00:00Z'), startsNewShift: true },
+    punch('saida', '2026-12-02T21:00:00Z'),
+  ];
+  const result = collectWorkShifts(punches);
+  assert.equal(result.incompleteShifts.length, 0);
+  assert.equal(result.shifts.length, 2);
+  assert.equal(calculateWorkedHours(punches).totalMinutes, 1140);
+});
+
+test('a rejected boundary never joins a later exit to the old incomplete shift', () => {
+  const punches = [
+    punch('entrada', '2026-12-01T11:00:00Z'),
+    { ...punch('entrada', '2026-12-02T11:00:00Z', 'rejected'), startsNewShift: true },
+    punch('saida', '2026-12-02T21:00:00Z'),
+  ];
+  const result = collectWorkShifts(punches);
+  assert.equal(result.incompleteShifts.length, 1);
+  assert.equal(result.shifts.length, 0);
+  assert.equal(result.anomalies.length, 1);
+  assert.equal(calculateWorkedHours(punches).totalMinutes, 0);
+});
+
 test('employee punch follows the current session even before the selection is synchronized', () => {
   assert.equal(getEmployeePunchEvent('working', 'entrada'), 'saida_almoco');
   assert.equal(getEmployeePunchEvent('working', 'saida'), 'saida');

@@ -84,10 +84,11 @@ export function splitWorkSessionByDay(session: WorkSession) {
 
 export function collectWorkShifts(punches: WorkSessionPunch[], now = new Date()) {
   const sorted = punches
-    .filter((punch) => punch.status === 'confirmed' || punch.status === 'pending')
+    .filter((punch) => punch.status === 'confirmed' || punch.status === 'pending' || punch.startsNewShift)
     .slice()
     .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
   const shifts: WorkSession[] = [];
+  const incompleteShifts: WorkSession[] = [];
   const anomalies: WorkSessionPunch[] = [];
   let current: WorkSession = [];
   let incomplete = 0;
@@ -100,6 +101,13 @@ export function collectWorkShifts(punches: WorkSessionPunch[], now = new Date())
       anomalies.push(punch);
       continue;
     }
+    if (punch.type === 'entrada' && punch.startsNewShift && current.length) {
+      incompleteShifts.push(current);
+      incomplete += 1;
+      current = [];
+      onBreak = false;
+    }
+    if (punch.status !== 'confirmed' && punch.status !== 'pending') continue;
     if (!current.length) {
       if (punch.type === 'entrada') {
         current = [punch];
@@ -148,9 +156,11 @@ export function collectWorkShifts(punches: WorkSessionPunch[], now = new Date())
 
   const duration = current.length ? now.getTime() - Date.parse(current[0].recordedAt) : 0;
   const lastType = current.length ? current[current.length - 1].type : null;
-  const lastRecordedType = sorted.length ? sorted[sorted.length - 1].type : null;
+  const validPunches = sorted.filter((punch) => punch.status === 'confirmed' || punch.status === 'pending');
+  const lastRecordedType = validPunches.length ? validPunches[validPunches.length - 1].type : null;
   return {
     shifts,
+    incompleteShifts,
     current,
     anomalies,
     incomplete,

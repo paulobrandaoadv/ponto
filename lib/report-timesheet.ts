@@ -43,7 +43,11 @@ export function buildReportTimesheet(
 
   for (const employee of employees) {
     const result = collectWorkShifts(punchesByEmployee.get(employee.id) || []);
-    const shifts = result.current.length ? [...result.shifts, result.current] : result.shifts;
+    const shifts = [
+      ...result.shifts,
+      ...result.incompleteShifts,
+      ...(result.current.length ? [result.current] : []),
+    ];
     for (const shift of shifts) {
       const date = attendanceDate(new Date(shift[0].recordedAt));
       if (!inPeriod(date)) continue;

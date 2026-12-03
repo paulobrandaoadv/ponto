@@ -59,7 +59,11 @@ export default function LoginPage() {
   const [successMessage, setSuccessMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [faceVerifying, setFaceVerifying] = useState(false);
-  const [pendingFacePunch, setPendingFacePunch] = useState<{ employeeName: string; challengeId: string } | null>(null);
+  const [pendingFacePunch, setPendingFacePunch] = useState<{
+    employeeName: string;
+    challengeId: string;
+    openSessionId: string | null;
+  } | null>(null);
   const [lastFacePunchType, setLastFacePunchType] = useState<string | null>(null);
   const facePunchInFlight = useRef(false);
 
@@ -147,7 +151,6 @@ export default function LoginPage() {
       return;
     }
 
-    setPendingFacePunch({ employeeName: result.employeeName, challengeId: result.challengeId });
     try {
       const { data: lastPunch, error: lastPunchError } = await supabase
         .from('attendance_records')
@@ -163,21 +166,24 @@ export default function LoginPage() {
         setError(`Não foi possível consultar a última marcação: ${lastPunchError.message}. Abra Meu ponto para continuar.`);
         return;
       }
-      if (lastPunch?.event_type === 'saida') {
-        const { data: openSession, error: sessionReadError } = await supabase
-          .from('work_sessions')
-          .select('id')
-          .eq('employee_id', result.employeeId)
-          .eq('status', 'open')
-          .limit(1)
-          .maybeSingle();
-        if (sessionReadError) throw new Error(sessionReadError.message);
-        if (hasOpenSessionAfterExit(lastPunch.event_type, Boolean(openSession))) {
-          setMode('punch-error');
-          setError('Há uma divergência na jornada: existe uma saída registrada, mas a jornada ainda está aberta. Peça ao administrador para revisar as marcações.');
-          return;
-        }
+      const { data: openSession, error: sessionReadError } = await supabase
+        .from('work_sessions')
+        .select('id')
+        .eq('employee_id', result.employeeId)
+        .eq('status', 'open')
+        .limit(1)
+        .maybeSingle();
+      if (sessionReadError) throw new Error(sessionReadError.message);
+      if (hasOpenSessionAfterExit(lastPunch?.event_type ?? null, Boolean(openSession))) {
+        setMode('punch-error');
+        setError('Há uma divergência na jornada: existe uma saída registrada, mas a jornada ainda está aberta. Peça ao administrador para revisar as marcações.');
+        return;
       }
+      setPendingFacePunch({
+        employeeName: result.employeeName,
+        challengeId: result.challengeId,
+        openSessionId: openSession?.id ?? null,
+      });
       setLastFacePunchType(lastPunch?.event_type ?? null);
     } catch (error) {
       setMode('punch-error');
@@ -194,6 +200,10 @@ export default function LoginPage() {
       return;
     }
     if (facePunchInFlight.current) return;
+    const startsNewShift = eventType === 'entrada' && Boolean(pendingFacePunch.openSessionId);
+    if (startsNewShift && !window.confirm(
+      'Iniciar uma nova jornada? A jornada anterior continuará incompleta e será enviada para revisão. Não serão criados horários de saída.',
+    )) return;
     facePunchInFlight.current = true;
 
     setMode('processing');
@@ -211,7 +221,7 @@ export default function LoginPage() {
     let recordId: string | null = null;
     let attendanceError: { message: string; code?: string } | null = null;
     try {
-      const attendanceResult = await supabase.rpc('record_own_attendance_with_face', {
+      const commonParams = {
         p_location: null,
         p_notes: null,
         p_latitude: locationSnapshot.latitude,
@@ -219,8 +229,14 @@ export default function LoginPage() {
         p_accuracy: locationSnapshot.accuracy,
         p_challenge_id: pendingFacePunch.challengeId,
         p_request_id: crypto.randomUUID(),
-        p_event_type: eventType,
-      });
+      };
+      const attendanceResult = startsNewShift
+        ? await supabase.rpc('record_new_shift_after_incomplete', {
+          ...commonParams, p_previous_session_id: pendingFacePunch.openSessionId,
+        })
+        : await supabase.rpc('record_own_attendance_with_face', {
+          ...commonParams, p_event_type: eventType,
+        });
       recordId = attendanceResult.data;
       attendanceError = attendanceResult.error;
     } catch {
@@ -264,7 +280,7 @@ export default function LoginPage() {
     setSuccessMessage(
       signOutFailed
         ? `${facePunchLabels[eventType]} registrada. ${pendingFacePunch.employeeName}. A sessão foi removida deste aparelho; avise o administrador se esta mensagem persistir.`
-        : `${facePunchLabels[eventType]} registrada. ${pendingFacePunch.employeeName}`,
+        : `${facePunchLabels[eventType]} registrada. ${pendingFacePunch.employeeName}${startsNewShift ? '. A jornada anterior ficou incompleta e será revisada.' : ''}`,
     );
     setPendingFacePunch(null);
     setMode('face');

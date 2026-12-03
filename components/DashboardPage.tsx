@@ -78,6 +78,7 @@ type AttendanceAlert = {
   status: 'pending' | 'viewed' | 'in_review' | 'resolved';
   resolutionNotes: string;
   createdAt: string;
+  sessionStatus: string | null;
   startedAt: string | null;
   endedAt: string | null;
   workedMinutes: number | null;
@@ -147,6 +148,7 @@ const displayAlertType = (type: string) => ({
   short_break: 'Intervalo menor que o cadastrado',
   outside_schedule: 'Fora do horário cadastrado',
   inconsistent_sequence: 'Sequência inconsistente',
+  unfinished_shift: 'Jornada anterior incompleta',
   rejected_punch: 'Marcação rejeitada',
 }[type] || type);
 
@@ -236,6 +238,8 @@ export default function DashboardPage() {
   const [selectedReviewIds, setSelectedReviewIds] = useState<Set<string>>(new Set());
   const [bulkReviewNeedsReload, setBulkReviewNeedsReload] = useState(false);
   const [employeePunchEvent, setEmployeePunchEvent] = useState<AttendanceEntry['type']>('entrada');
+  const [employeeStartsNewShift, setEmployeeStartsNewShift] = useState(false);
+  const [employeeOpenSessionId, setEmployeeOpenSessionId] = useState<string | null>(null);
   const [attendanceAlerts, setAttendanceAlerts] = useState<AttendanceAlert[]>([]);
   const [sessionProcessingErrors, setSessionProcessingErrors] = useState<SessionProcessingError[]>([]);
   const [alertsLoadError, setAlertsLoadError] = useState('');
@@ -366,7 +370,9 @@ export default function DashboardPage() {
   const scheduleDefaults = parseWorkSchedule(editingEmployee?.shift) || DEFAULT_WORK_SCHEDULE;
   const nextEmployeeEvent = workedHours.nextEvent;
   const employeeWorkState = workedHours.state;
-  const effectiveEmployeePunchEvent = getEmployeePunchEvent(employeeWorkState, employeePunchEvent);
+  const effectiveEmployeePunchEvent = employeeStartsNewShift
+    ? 'entrada'
+    : getEmployeePunchEvent(employeeWorkState, employeePunchEvent);
   const lastEmployeePunch = monthlyOvertimePunches.length
     ? monthlyOvertimePunches[monthlyOvertimePunches.length - 1]
     : null;
@@ -378,6 +384,7 @@ export default function DashboardPage() {
   }, [peopleDialog]);
 
   useEffect(() => {
+    setEmployeeStartsNewShift(false);
     if (employeeWorkState === 'not_started' || employeeWorkState === 'closed') {
       setEmployeePunchEvent('entrada');
     } else if (employeeWorkState === 'on_break') {
@@ -568,7 +575,7 @@ export default function DashboardPage() {
         while (true) {
           const query = supabase
             .from('attendance_records')
-            .select('event_type, recorded_at, status')
+            .select('event_type, recorded_at, status, starts_new_shift')
             .eq('company_id', profile.company_id)
             .eq('employee_id', loadedEmployees[0].id);
           const { data: overtimeRecords, error: overtimeError } = await query
@@ -583,6 +590,7 @@ export default function DashboardPage() {
               type: record.event_type,
               recordedAt: record.recorded_at,
               status: record.status,
+              startsNewShift: record.starts_new_shift,
           })));
           if (!overtimeRecords || overtimeRecords.length < pageSize) {
             setMonthlyOvertimePunches(allRecords);
@@ -594,8 +602,10 @@ export default function DashboardPage() {
           .from('work_sessions').select('id').eq('employee_id', loadedEmployees[0].id)
           .eq('status', 'open').limit(1).maybeSingle();
         if (sessionReadError) {
+          setEmployeeOpenSessionId(null);
           setOvertimeLoadError(`Não foi possível verificar a jornada aberta: ${sessionReadError.message}`);
         } else {
+          setEmployeeOpenSessionId(openSession?.id ?? null);
           const validRecords = allRecords.filter((record) => record.status !== 'rejected');
           const lastValid = validRecords[validRecords.length - 1];
           setEmployeeSessionConflict(hasOpenSessionAfterExit(lastValid?.type || null, Boolean(openSession)));
@@ -681,12 +691,12 @@ export default function DashboardPage() {
               })));
             }
             const sessionIds = Array.from(new Set(rows.flatMap((row) => row.work_session_id ? [row.work_session_id] : [])));
-            const sessionMap = new Map<string, { started_at: string; ended_at: string | null }>();
+            const sessionMap = new Map<string, { started_at: string; ended_at: string | null; status: string }>();
             const sessionPunches = new Map<string, Array<{ type: string; recordedAt: string; status: string }>>();
             if (sessionIds.length) {
               const { data: sessions, error: sessionsError } = await supabase
                 .from('work_sessions')
-                .select('id, started_at, ended_at')
+                .select('id, started_at, ended_at, status')
                 .in('id', sessionIds);
               const punches = [];
               let punchesError: { message: string } | null = null;
@@ -711,7 +721,7 @@ export default function DashboardPage() {
                 alertLoadError = `Não foi possível carregar os detalhes das jornadas: ${sessionsError?.message || punchesError?.message}`;
               } else {
                 for (const session of sessions || []) {
-                  sessionMap.set(session.id, { started_at: session.started_at, ended_at: session.ended_at });
+                  sessionMap.set(session.id, { started_at: session.started_at, ended_at: session.ended_at, status: session.status });
                 }
                 for (const punch of punches) {
                   if (!punch.work_session_id) continue;
@@ -740,7 +750,7 @@ export default function DashboardPage() {
                   breakStartedAt = null;
                 }
               }
-              if (session?.ended_at === null && punches.length) {
+              if (session?.status === 'open' && punches.length) {
                 const now = Date.now();
                 if (breakStartedAt !== null) breakMilliseconds += now - breakStartedAt;
                 else {
@@ -763,10 +773,11 @@ export default function DashboardPage() {
                 status: row.status,
                 resolutionNotes: row.resolution_notes || '',
                 createdAt: row.created_at,
+                sessionStatus: session?.status || null,
                 startedAt: session?.started_at || null,
                 endedAt: session?.ended_at || null,
-                workedMinutes: session ? Math.floor(workedMilliseconds / 60000) : null,
-                breakMinutes: session ? Math.floor(breakMilliseconds / 60000) : null,
+                workedMinutes: session && session.status !== 'needs_review' ? Math.floor(workedMilliseconds / 60000) : null,
+                breakMinutes: session && session.status !== 'needs_review' ? Math.floor(breakMilliseconds / 60000) : null,
               };
             }));
           }
@@ -854,6 +865,7 @@ export default function DashboardPage() {
       latitude: number | null;
       longitude: number | null;
       accuracy: number | null;
+      starts_new_shift: boolean;
     }> = [];
     const pageSize = 500;
     let offset = 0;
@@ -861,7 +873,7 @@ export default function DashboardPage() {
     while (true) {
       let query = supabase
         .from('attendance_records')
-        .select('id, employee_id, event_type, recorded_at, location, notes, status, latitude, longitude, accuracy')
+        .select('id, employee_id, event_type, recorded_at, location, notes, status, latitude, longitude, accuracy, starts_new_shift')
         .eq('company_id', companyId)
         .order('recorded_at', { ascending: true })
         .order('id', { ascending: true });
@@ -905,6 +917,7 @@ export default function DashboardPage() {
         type: record.event_type,
         recordedAt: record.recorded_at,
         status: record.status,
+        startsNewShift: record.starts_new_shift,
       }));
       setReportOvertime(calculateReportOvertime(
         reportEmployees,
@@ -1496,6 +1509,14 @@ export default function DashboardPage() {
         setErrorMessage('Não foi possível continuar a jornada. Solicite a revisão das marcações ao administrador.');
         return;
       }
+      if (employeeStartsNewShift && !employeeOpenSessionId) {
+        setErrorMessage('Não foi possível identificar a jornada anterior. Atualize a página e confira suas marcações.');
+        return;
+      }
+
+      if (employeeStartsNewShift && !window.confirm(
+        'Iniciar uma nova jornada? A jornada anterior continuará incompleta e será enviada para revisão. Não serão criados horários de saída.',
+      )) return;
 
       if (employeePunchInFlight.current) return;
       employeePunchInFlight.current = true;
@@ -1515,15 +1536,24 @@ export default function DashboardPage() {
       let recordId: string | null = null;
       let punchError: { message: string } | null = null;
       try {
-        const punchResult = await supabase.rpc('record_own_attendance', {
-          p_event_type: effectiveEmployeePunchEvent,
+        const commonParams = {
           p_request_id: crypto.randomUUID(),
           p_location: location || null,
           p_notes: notes || null,
           p_latitude: locationSnapshot.latitude,
           p_longitude: locationSnapshot.longitude,
           p_accuracy: locationSnapshot.accuracy,
-        });
+        };
+        let punchResult;
+        if (employeeStartsNewShift) {
+          punchResult = await supabase.rpc('record_new_shift_after_incomplete', {
+            ...commonParams, p_previous_session_id: employeeOpenSessionId,
+          });
+        } else {
+          punchResult = await supabase.rpc('record_own_attendance', {
+            ...commonParams, p_event_type: effectiveEmployeePunchEvent,
+          });
+        }
         recordId = punchResult.data;
         punchError = punchResult.error;
       } catch (error) {
@@ -1542,7 +1572,7 @@ export default function DashboardPage() {
 
       const { data: savedPunch, error: savedPunchError } = await supabase
         .from('attendance_records')
-        .select('event_type, recorded_at, status')
+        .select('event_type, recorded_at, status, starts_new_shift, work_session_id')
         .eq('id', recordId)
         .single();
       if (savedPunchError || !savedPunch) {
@@ -1576,11 +1606,15 @@ export default function DashboardPage() {
           type: savedPunch.event_type,
           recordedAt: savedPunch.recorded_at,
           status: savedPunch.status,
+          startsNewShift: savedPunch.starts_new_shift,
         },
       ]);
       setMessage(
-        `${displayEventType(savedPunch.event_type)} registrada às ${localTime(recordedAt)} (horário de Mato Grosso do Sul), com localização GPS (precisão aproximada de ${Math.round(locationSnapshot.accuracy)} m) e enviada para revisão.`,
+        `${displayEventType(savedPunch.event_type)} registrada às ${localTime(recordedAt)} (horário de Mato Grosso do Sul), com localização GPS (precisão aproximada de ${Math.round(locationSnapshot.accuracy)} m) e enviada para revisão.${savedPunch.starts_new_shift ? ' A jornada anterior permanece incompleta e foi sinalizada para revisão.' : ''}`,
       );
+      if (savedPunch.event_type === 'entrada') setEmployeeOpenSessionId(savedPunch.work_session_id);
+      if (savedPunch.event_type === 'saida') setEmployeeOpenSessionId(null);
+      setEmployeeStartsNewShift(false);
       if (effectiveEmployeePunchEvent === 'saida') {
         setEmployeePunchEvent('entrada');
       } else if (effectiveEmployeePunchEvent === 'entrada' || effectiveEmployeePunchEvent === 'retorno_almoco') {
@@ -2394,8 +2428,8 @@ export default function DashboardPage() {
                             <input
                               type="radio"
                               name="employeePunchEvent"
-                              checked={employeePunchEvent === 'saida_almoco'}
-                              onChange={() => setEmployeePunchEvent('saida_almoco')}
+                              checked={!employeeStartsNewShift && employeePunchEvent === 'saida_almoco'}
+                              onChange={() => { setEmployeeStartsNewShift(false); setEmployeePunchEvent('saida_almoco'); }}
                             />
                             {' '}Registrar intervalo
                           </label>
@@ -2403,8 +2437,8 @@ export default function DashboardPage() {
                             <input
                               type="radio"
                               name="employeePunchEvent"
-                              checked={employeePunchEvent === 'saida'}
-                              onChange={() => setEmployeePunchEvent('saida')}
+                              checked={!employeeStartsNewShift && employeePunchEvent === 'saida'}
+                              onChange={() => { setEmployeeStartsNewShift(false); setEmployeePunchEvent('saida'); }}
                             />
                             {' '}Encerrar jornada
                           </label>
@@ -2414,6 +2448,21 @@ export default function DashboardPage() {
                         <div className="field full">
                           <label>Próxima marcação</label>
                           <input value="Retorno do intervalo" readOnly />
+                        </div>
+                      ) : null}
+                      {employeeWorkState === 'working' || employeeWorkState === 'on_break' ? (
+                        <div className="field full">
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={employeeStartsNewShift}
+                              onChange={(event) => setEmployeeStartsNewShift(event.target.checked)}
+                            />
+                            {' '}Iniciar nova jornada porque faltam marcações anteriores
+                          </label>
+                          {employeeStartsNewShift ? (
+                            <p>A jornada anterior ficará incompleta para revisão. Não serão criados horários de saída.</p>
+                          ) : null}
                         </div>
                       ) : null}
                     </>
@@ -3316,7 +3365,7 @@ export default function DashboardPage() {
                       <h4>{alert.employeeName}</h4>
                       <dl className="attendance-alert-details">
                         <div><dt>Entrada</dt><dd>{alert.startedAt ? `${localDate(new Date(alert.startedAt))} ${localTime(new Date(alert.startedAt))}` : '—'}</dd></div>
-                        <div><dt>Saída</dt><dd>{alert.endedAt ? `${localDate(new Date(alert.endedAt))} ${localTime(new Date(alert.endedAt))}` : 'Em andamento'}</dd></div>
+                        <div><dt>Saída</dt><dd>{alert.endedAt ? `${localDate(new Date(alert.endedAt))} ${localTime(new Date(alert.endedAt))}` : alert.sessionStatus === 'needs_review' ? 'Pendente de revisão' : 'Em andamento'}</dd></div>
                         <div><dt>Trabalhadas</dt><dd>{alert.workedMinutes === null ? '—' : formatOvertimeMinutes(alert.workedMinutes)}</dd></div>
                         <div><dt>Intervalos</dt><dd>{alert.breakMinutes === null ? '—' : formatOvertimeMinutes(alert.breakMinutes)}</dd></div>
                       </dl>

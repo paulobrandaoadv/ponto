@@ -158,3 +158,18 @@ test('timesheet totals group complete shifts by employee and leave open shifts o
     ['a', 600, 2, 0], ['b', 450, 1, 0], ['c', 0, 0, 1],
   ]);
 });
+
+test('timesheet keeps an unfinished earlier shift and counts the explicitly started new one', () => {
+  const punches = [
+    { employeeId: 'a', type: 'entrada', recordedAt: '2026-12-01T11:00:00Z', status: 'confirmed' },
+    { employeeId: 'a', type: 'saida_almoco', recordedAt: '2026-12-01T15:00:00Z', status: 'confirmed' },
+    { employeeId: 'a', type: 'entrada', recordedAt: '2026-12-02T11:00:00Z', status: 'confirmed', startsNewShift: true },
+    { employeeId: 'a', type: 'saida', recordedAt: '2026-12-02T21:00:00Z', status: 'confirmed' },
+  ];
+  const result = buildReportTimesheet([employee('a', 'diarista')], punches, '2026-12-01', '2026-12-02');
+  assert.equal(result.rows.length, 2);
+  assert.equal(result.rows[0].workedMinutes, null);
+  assert.equal(result.rows[1].workedMinutes, 600);
+  assert.equal(summarizeTimesheetHours(result)[0].workedMinutes, 600);
+  assert.equal(summarizeTimesheetHours(result)[0].open, 1);
+});
