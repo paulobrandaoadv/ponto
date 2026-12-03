@@ -514,6 +514,7 @@ textarea:focus-visible {
 .login-page {
   display: grid;
   min-height: 100vh;
+  min-height: 100svh;
   place-items: center;
   padding: 20px;
   background:
@@ -529,6 +530,17 @@ textarea:focus-visible {
   border-radius: 24px;
   background: var(--panel);
   box-shadow: 0 24px 60px rgba(13,40,88,0.12);
+}
+
+.network-status {
+  margin-bottom: 16px;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(184,119,24,0.3);
+  border-radius: 12px;
+  background: rgba(255,190,92,0.16);
+  color: #70480d;
+  font-size: 0.9rem;
+  line-height: 1.45;
 }
 
 .login-heading {
@@ -947,11 +959,29 @@ th {
     width: 100%;
     min-width: 0;
   }
+
+  .nav-menu {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+  }
+
+  .nav-link {
+    min-height: 48px;
+  }
 }
 
 @media (max-width: 640px) {
   .face-camera-preview {
     aspect-ratio: 4 / 5;
+  }
+
+  .login-page {
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  .login-panel {
+    padding: clamp(18px, 6vw, 26px);
+    border-radius: 20px;
   }
 
   .sidebar {
@@ -982,7 +1012,7 @@ th {
     justify-content: center;
     width: 100%;
     min-width: 0;
-    min-height: 42px;
+    min-height: 48px;
     padding: 10px 8px;
     text-align: center;
   }
@@ -1074,7 +1104,7 @@ th {
   }
 
   .btn.compact {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0.48rem 0.62rem;
   }
 

@@ -4,9 +4,11 @@ import { FormEvent, useCallback, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import FaceCamera from '@/components/FaceCamera';
+import NetworkStatusBanner from '@/components/NetworkStatusBanner';
 import PasswordInput from '@/components/PasswordInput';
 import { facePunchOptions, hasOpenSessionAfterExit, isRetryableFaceAttendanceError, type FacePunchType } from '@/lib/face-attendance';
 import { FaceRecognitionError } from '@/lib/face-recognition';
+import { requestAttendanceLocation } from '@/lib/attendance-location';
 import { supabase } from '@/lib/supabase';
 
 type LoginMode = 'face' | 'face-action' | 'manual' | 'processing' | 'punch-error';
@@ -25,31 +27,6 @@ const facePunchLabels: Record<FacePunchType, string> = {
   retorno_almoco: 'Retorno do intervalo',
   saida: 'Encerrar jornada',
 };
-
-const getLocationSnapshot = () =>
-  new Promise<{ latitude: number; longitude: number; accuracy: number }>((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error('Este navegador não oferece suporte à localização GPS.'));
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy,
-      }),
-      (error) => {
-        const message = error.code === error.PERMISSION_DENIED
-          ? 'O rosto foi validado, mas o GPS foi recusado. Abra Meu ponto para registrar manualmente.'
-          : error.code === error.POSITION_UNAVAILABLE
-            ? 'O rosto foi validado, mas a localização GPS não está disponível. Abra Meu ponto para registrar manualmente.'
-            : 'A captura do GPS demorou demais. Abra Meu ponto para registrar manualmente.';
-        reject(new Error(message));
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-    );
-  });
 
 export default function LoginPage() {
   const router = useRouter();
@@ -210,7 +187,7 @@ export default function LoginPage() {
     setError('');
     let locationSnapshot: { latitude: number; longitude: number; accuracy: number };
     try {
-      locationSnapshot = await getLocationSnapshot();
+      locationSnapshot = await requestAttendanceLocation('face');
     } catch (locationError) {
       setMode('punch-error');
       setError(locationError instanceof Error ? locationError.message : 'Não foi possível obter o GPS.');
@@ -349,6 +326,7 @@ export default function LoginPage() {
   return (
     <main className="login-page">
       <section key={mode} className="login-panel">
+        <NetworkStatusBanner />
         <div className="login-heading">
           <Image className="login-logo" src="/anbelo-logo.png" alt="Logo Anbelo" width={48} height={52} priority />
           <h1>

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { extractFaceDescriptor, preloadFaceModels } from '@/lib/face-recognition';
 import { startAutomaticFaceCapture } from '@/lib/automatic-face-capture';
+import { getCameraErrorMessage } from '@/lib/face-camera-error';
 
 type FaceCameraProps = {
   buttonText: string;
@@ -47,7 +48,7 @@ export default function FaceCamera({
     const startCamera = async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error('Este navegador não permite acessar a câmera.');
+          throw new Error('Este navegador não disponibiliza a câmera para esta página. Confira se o endereço usa HTTPS.');
         }
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
@@ -65,7 +66,7 @@ export default function FaceCamera({
         if (active) setCameraReady(true);
       } catch (error) {
         if (active) {
-          onCameraError(error instanceof Error ? error : new Error('Não foi possível acessar a câmera.'));
+          onCameraError(new Error(getCameraErrorMessage(error)));
         }
       }
     };

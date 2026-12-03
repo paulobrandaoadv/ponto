@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import FaceCamera from '@/components/FaceCamera';
+import NetworkStatusBanner from '@/components/NetworkStatusBanner';
 import PasswordInput from '@/components/PasswordInput';
 import EmployeeReceipts from '@/components/EmployeeReceipts';
 import {
@@ -32,6 +33,7 @@ import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPu
 import { calculateAdvanceSimulation, calculatePaymentCents, parseHourlyRateCents } from '@/lib/report-payment';
 import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt } from '@/lib/employee-receipts';
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
+import { requestAttendanceLocation, type LocationSnapshot } from '@/lib/attendance-location';
 import { confirmAttendanceRecords, filterAttendanceForReview, selectedAttendanceRecords } from '@/lib/bulk-attendance-review';
 
 type Employee = {
@@ -92,37 +94,6 @@ type SessionProcessingError = {
   recordedAt: string;
   error: string;
 };
-
-type LocationSnapshot = {
-  latitude: number;
-  longitude: number;
-  accuracy: number;
-};
-
-const getLocationSnapshot = () =>
-  new Promise<LocationSnapshot>((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error('Este navegador não oferece suporte à localização.'));
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracy: coords.accuracy,
-      }),
-      (error) => {
-        const message = error.code === error.PERMISSION_DENIED
-          ? 'Permita o acesso à localização no navegador para registrar o ponto.'
-          : error.code === error.POSITION_UNAVAILABLE
-            ? 'A localização não está disponível. Ative o GPS ou tente novamente em uma área aberta.'
-            : 'A captura da localização demorou demais. Tente novamente.';
-        reject(new Error(message));
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-    );
-  });
 
 const displayEventType = (type: AttendanceEntry['type']) => ({
   entrada: 'Entrada',
@@ -1546,7 +1517,7 @@ export default function DashboardPage() {
       setErrorMessage('');
       let locationSnapshot: LocationSnapshot;
       try {
-        locationSnapshot = await getLocationSnapshot();
+        locationSnapshot = await requestAttendanceLocation();
       } catch (error) {
         setErrorMessage(error instanceof Error ? error.message : 'Não foi possível obter sua localização.');
         employeePunchInFlight.current = false;
@@ -2172,6 +2143,8 @@ export default function DashboardPage() {
             <button type="button" className="btn secondary" onClick={handleLogout}>Sair</button>
           </div>
         </header>
+
+        <NetworkStatusBanner />
 
         {errorMessage ? (
           <div className="panel" role="alert" style={{ marginBottom: 18, borderColor: '#d95a5a', color: '#a63232' }}>
