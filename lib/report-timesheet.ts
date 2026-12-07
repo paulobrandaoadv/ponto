@@ -102,6 +102,27 @@ export function summarizeTimesheetHours(timesheet: ReturnType<typeof buildReport
   return Array.from(totals.values()).sort((a, b) => a.employee.name.localeCompare(b.employee.name));
 }
 
+export function groupTimesheetsByEmployee(
+  employees: ReportEmployee[],
+  timesheet: ReturnType<typeof buildReportTimesheet>,
+) {
+  const groups = new Map(employees.map((employee) => [
+    employee.id,
+    { employee, timesheet: { rows: [] as typeof timesheet.rows, anomalies: [] as typeof timesheet.anomalies } },
+  ]));
+  for (const row of timesheet.rows) {
+    const group = groups.get(row.employee.id);
+    if (!group) throw new Error('Há jornadas de um funcionário que não foi carregado. Atualize a página e tente novamente.');
+    group.timesheet.rows.push(row);
+  }
+  for (const anomaly of timesheet.anomalies) {
+    const group = groups.get(anomaly.employee.id);
+    if (!group) throw new Error('Há marcações de um funcionário que não foi carregado. Atualize a página e tente novamente.');
+    group.timesheet.anomalies.push(anomaly);
+  }
+  return Array.from(groups.values()).sort((a, b) => a.employee.name.localeCompare(b.employee.name));
+}
+
 export function buildTimesheetExportRows(timesheet: ReturnType<typeof buildReportTimesheet>) {
   const headers = ['Funcionário', 'Data', 'Entrada', 'Saída intervalo', 'Retorno', 'Saída definitiva', 'Situação'];
   const rows = timesheet.rows.map((row) => {

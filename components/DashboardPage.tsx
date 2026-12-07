@@ -30,7 +30,7 @@ import { cpfDigits, cpfSearchPattern, displayCpf, formatCpfInput, sameCpf } from
 import { calculateWorkedHours, filterWorkedDays, getEmployeePunchEvent, getWorkIntervals } from '@/lib/attendance-worked';
 import { dashboardPeople } from '@/lib/dashboard-people';
 import { calculateReportOvertime } from '@/lib/report-overtime';
-import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, summarizeTimesheetHours } from '@/lib/report-timesheet';
+import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, groupTimesheetsByEmployee, summarizeTimesheetHours } from '@/lib/report-timesheet';
 import { calculateAdvanceSimulation, calculatePaymentCents, parseHourlyRateCents } from '@/lib/report-payment';
 import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt } from '@/lib/employee-receipts';
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
@@ -112,6 +112,83 @@ const displayPunchType = (type: string) => {
     default: return type;
   }
 };
+
+function TimesheetContent({ timesheet, from, to, employeeName }: {
+  timesheet: ReturnType<typeof buildReportTimesheet>;
+  from: string;
+  to: string;
+  employeeName?: string;
+}) {
+  const totals = summarizeTimesheetHours(timesheet);
+  return (
+    <>
+      <h3>Quadro de marcações por jornada</h3>
+      {employeeName ? <p><strong>Funcionário: {employeeName}</strong></p> : null}
+      <p className="timesheet-print-period">
+        Período: {from.split('-').reverse().join('/')} a {to.split('-').reverse().join('/')}
+      </p>
+      <p className="subtle">
+        Cada linha pertence à data da entrada. Horários de outros dias incluem a data real;
+        vários intervalos aparecem na mesma célula. * indica marcação pendente.
+        Marcações rejeitadas não entram no quadro; consulte o extrato detalhado para vê-las.
+      </p>
+      <p className="subtle">
+        As horas descontam os intervalos e incluem jornadas com marcações pendentes.
+        Jornadas em aberto não entram nos totais. Jornadas iniciadas no período são somadas integralmente,
+        mesmo quando terminam depois da data final.
+      </p>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Funcionário</th><th>Data</th><th>Entrada</th><th>Saída intervalo</th><th>Retorno</th><th>Saída definitiva</th><th>Horas trabalhadas</th></tr>
+          </thead>
+          <tbody>
+            {timesheet.rows.map((row, index) => (
+              <tr key={`${row.employee.id}-${row.entry.id || index}`}>
+                <td>{row.employee.name}</td>
+                <td>{row.date.split('-').reverse().join('/')}</td>
+                <td>{formatReportTimesheetPunch(row.entry, row.date)}</td>
+                <td>{row.breakStarts.length ? row.breakStarts.map((punch, i) => <div key={punch.id || i}>{formatReportTimesheetPunch(punch, row.date)}</div>) : '—'}</td>
+                <td>{row.breakEnds.length ? row.breakEnds.map((punch, i) => <div key={punch.id || i}>{formatReportTimesheetPunch(punch, row.date)}</div>) : '—'}</td>
+                <td>{row.exit ? formatReportTimesheetPunch(row.exit, row.date) : '—'}</td>
+                <td>{row.workedMinutes === null ? 'Em aberto' : `${formatOvertimeMinutes(row.workedMinutes)}${row.pending ? ' *' : ''}`}</td>
+              </tr>
+            ))}
+            {timesheet.rows.length === 0 ? (
+              <tr><td colSpan={7} className="empty">Nenhuma jornada encontrada pela data de entrada no período.</td></tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+      {totals.length ? (
+        <div className="timesheet-totals">
+          <h4>Total de horas no período por funcionário</h4>
+          <ul>
+            {totals.map((total) => (
+              <li key={total.employee.id}>
+                <strong>{total.employee.name}:</strong>{' '}
+                {total.completed ? formatOvertimeMinutes(total.workedMinutes) : 'Nenhuma jornada encerrada'}
+                {total.open ? ` (${total.open} jornada(s) em aberto não incluída(s))` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {timesheet.anomalies.length ? (
+        <div className="employee-overtime-error" role="alert">
+          <p>As seguintes marcações não formam uma sequência válida e precisam de revisão:</p>
+          <ul>
+            {timesheet.anomalies.map(({ employee, punch }, index) => (
+              <li key={`${employee.id}-${punch.id || index}`}>
+                {employee.name} — {displayPunchType(punch.type)} em {localDate(new Date(punch.recordedAt)).split('-').reverse().join('/')} {localTime(new Date(punch.recordedAt))}{punch.status === 'pending' ? ' (pendente)' : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </>
+  );
+}
 
 const displayAlertType = (type: string) => ({
   prolonged_work: 'Jornada prolongada',
@@ -256,7 +333,7 @@ export default function DashboardPage() {
     [filteredPendingAttendance, selectedReviewIds],
   );
   useEffect(() => {
-    const clearTimesheetPrint = () => document.body.classList.remove('print-timesheet');
+    const clearTimesheetPrint = () => document.body.classList.remove('print-timesheet', 'print-timesheet-all');
     window.addEventListener('afterprint', clearTimesheetPrint);
     return () => {
       window.removeEventListener('afterprint', clearTimesheetPrint);
@@ -282,9 +359,9 @@ export default function DashboardPage() {
   const paymentReportAnomalies = paymentReportEmployee && reportTimesheet
     ? reportTimesheet.anomalies.filter((item) => item.employee.id === paymentReportEmployee.id)
     : [];
-  const timesheetHours = useMemo(
-    () => reportTimesheet ? summarizeTimesheetHours(reportTimesheet) : [],
-    [reportTimesheet],
+  const employeeTimesheets = useMemo(
+    () => reportLoaded && reportTimesheet && !reportEmployeeId ? groupTimesheetsByEmployee(employees, reportTimesheet) : [],
+    [employees, reportEmployeeId, reportLoaded, reportTimesheet],
   );
 
   useEffect(() => {
@@ -469,7 +546,9 @@ export default function DashboardPage() {
           .from('employees')
           .select('id, codigo_registro, nome, cpf, user_id, departamento_id, cargo, jornada, sabado_ate_meio_dia, modalidade, status')
           .eq('company_id', profile.company_id)
-          .order('nome'),
+          .order('nome')
+          .order('id')
+          .range(0, 499),
         supabase
           .from('departments')
           .select('id, nome')
@@ -488,6 +567,25 @@ export default function DashboardPage() {
         setErrorMessage(`Não foi possível carregar os dados: ${queryError.message}`);
         setLoading(false);
         return;
+      }
+
+      const employeeRecords = [...(employeesResult.data || [])];
+      let employeePage = employeesResult.data || [];
+      while (employeePage.length === 500) {
+        const { data, error } = await supabase
+          .from('employees')
+          .select('id, codigo_registro, nome, cpf, user_id, departamento_id, cargo, jornada, sabado_ate_meio_dia, modalidade, status')
+          .eq('company_id', profile.company_id)
+          .order('nome')
+          .order('id')
+          .range(employeeRecords.length, employeeRecords.length + 499);
+        if (error) {
+          setErrorMessage(`Não foi possível carregar todos os funcionários: ${error.message}`);
+          setLoading(false);
+          return;
+        }
+        employeePage = data || [];
+        employeeRecords.push(...employeePage);
       }
 
       const pendingRecords = [];
@@ -542,7 +640,7 @@ export default function DashboardPage() {
       const departmentNames = new Map(
         (departmentsResult.data || []).map((department) => [department.id, department.nome]),
       );
-      const loadedEmployees = (employeesResult.data || []).map((employee) => ({
+      const loadedEmployees = employeeRecords.map((employee) => ({
         id: employee.id,
         registrationCode: employee.codigo_registro,
         name: employee.nome,
@@ -996,12 +1094,13 @@ export default function DashboardPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handlePrintTimesheet = () => {
+  const handlePrintTimesheet = (allEmployees = false) => {
     document.body.classList.add('print-timesheet');
+    if (allEmployees) document.body.classList.add('print-timesheet-all');
     try {
       window.print();
     } catch (error) {
-      document.body.classList.remove('print-timesheet');
+      document.body.classList.remove('print-timesheet', 'print-timesheet-all');
       setErrorMessage(`Não foi possível abrir a impressão: ${error instanceof Error ? error.message : 'erro desconhecido'}.`);
     }
   };
@@ -1998,6 +2097,7 @@ export default function DashboardPage() {
       setEmployees((current) => current.filter((item) => item.id !== employee.id));
       setAttendance((current) => current.filter((item) => item.employeeId !== employee.id));
       setReportEntries((current) => current.filter((item) => item.employeeId !== employee.id));
+      setReportLoaded(false);
       setFaceEnrolledEmployeeIds((current) => {
         const next = new Set(current);
         next.delete(employee.id);
@@ -3728,72 +3828,28 @@ export default function DashboardPage() {
               ) : null}
               {isAdmin && reportTimesheet ? (
                 <div className="timesheet-print" style={{ marginTop: 22 }}>
-                  <h3>Quadro de marcações por jornada</h3>
-                  <p className="timesheet-print-period">
-                    Período: {reportFrom.split('-').reverse().join('/')} a {reportTo.split('-').reverse().join('/')}
-                  </p>
-                  <p className="subtle">
-                    Cada linha pertence à data da entrada. Horários de outros dias incluem a data real;
-                    vários intervalos aparecem na mesma célula. * indica marcação pendente.
-                    Marcações rejeitadas não entram no quadro; consulte o extrato detalhado para vê-las.
-                  </p>
-                  <p className="subtle">
-                    As horas descontam os intervalos e incluem jornadas com marcações pendentes.
-                    Jornadas em aberto não entram nos totais. Jornadas iniciadas no período são somadas integralmente,
-                    mesmo quando terminam depois da data final.
-                  </p>
-                  <button type="button" className="btn secondary timesheet-print-button" onClick={handlePrintTimesheet}>
-                    Imprimir quadro / salvar como PDF
-                  </button>
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr><th>Funcionário</th><th>Data</th><th>Entrada</th><th>Saída intervalo</th><th>Retorno</th><th>Saída definitiva</th><th>Horas trabalhadas</th></tr>
-                      </thead>
-                      <tbody>
-                        {reportTimesheet.rows.map((row, index) => (
-                          <tr key={`${row.employee.id}-${row.entry.id || index}`}>
-                            <td>{row.employee.name}</td>
-                            <td>{row.date.split('-').reverse().join('/')}</td>
-                            <td>{formatReportTimesheetPunch(row.entry, row.date)}</td>
-                            <td>{row.breakStarts.length ? row.breakStarts.map((punch, i) => <div key={punch.id || i}>{formatReportTimesheetPunch(punch, row.date)}</div>) : '—'}</td>
-                            <td>{row.breakEnds.length ? row.breakEnds.map((punch, i) => <div key={punch.id || i}>{formatReportTimesheetPunch(punch, row.date)}</div>) : '—'}</td>
-                            <td>{row.exit ? formatReportTimesheetPunch(row.exit, row.date) : '—'}</td>
-                            <td>{row.workedMinutes === null ? 'Em aberto' : `${formatOvertimeMinutes(row.workedMinutes)}${row.pending ? ' *' : ''}`}</td>
-                          </tr>
-                        ))}
-                        {reportTimesheet.rows.length === 0 ? (
-                          <tr><td colSpan={7} className="empty">Nenhuma jornada encontrada pela data de entrada no período.</td></tr>
-                        ) : null}
-                      </tbody>
-                    </table>
+                  <div className="timesheet-print-button">
+                    <button type="button" className="btn secondary" onClick={() => handlePrintTimesheet()}>
+                      Imprimir quadro / salvar como PDF
+                    </button>{' '}
+                    {!reportEmployeeId ? (
+                      <button type="button" className="btn secondary" disabled={!employeeTimesheets.length}
+                        onClick={() => handlePrintTimesheet(true)}>
+                        Imprimir um quadro por funcionário / salvar em PDF
+                      </button>
+                    ) : null}
+                    {!reportEmployeeId ? <p className="subtle">O PDF separado inclui todos os funcionários cadastrados, mesmo sem jornadas no período.</p> : null}
                   </div>
-                  {timesheetHours.length ? (
-                    <div className="timesheet-totals">
-                      <h4>Total de horas no período por funcionário</h4>
-                      <ul>
-                        {timesheetHours.map((total) => (
-                          <li key={total.employee.id}>
-                            <strong>{total.employee.name}:</strong>{' '}
-                            {total.completed ? formatOvertimeMinutes(total.workedMinutes) : 'Nenhuma jornada encerrada'}
-                            {total.open ? ` (${total.open} jornada(s) em aberto não incluída(s))` : ''}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {reportTimesheet.anomalies.length ? (
-                    <div className="employee-overtime-error" role="alert">
-                      <p>As seguintes marcações não formam uma sequência válida e precisam de revisão:</p>
-                      <ul>
-                        {reportTimesheet.anomalies.map(({ employee, punch }, index) => (
-                          <li key={`${employee.id}-${punch.id || index}`}>
-                            {employee.name} — {punch.type === 'entrada' ? 'Entrada' : punch.type === 'saida_almoco' ? 'Saída almoço' : punch.type === 'retorno_almoco' ? 'Retorno almoço' : punch.type === 'saida' ? 'Saída' : punch.type} em {localDate(new Date(punch.recordedAt)).split('-').reverse().join('/')} {localTime(new Date(punch.recordedAt))}{punch.status === 'pending' ? ' (pendente)' : ''}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
+                  <div className="timesheet-combined">
+                    <TimesheetContent timesheet={reportTimesheet} from={reportFrom} to={reportTo} />
+                  </div>
+                  <div className="timesheet-by-employee">
+                    {employeeTimesheets.map(({ employee, timesheet }) => (
+                      <section className="timesheet-employee" key={employee.id}>
+                        <TimesheetContent timesheet={timesheet} from={reportFrom} to={reportTo} employeeName={employee.name} />
+                      </section>
+                    ))}
+                  </div>
                 </div>
               ) : null}
               <div style={{ marginTop: 22 }}>

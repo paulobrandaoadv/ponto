@@ -23,7 +23,7 @@ const { calculateReportOvertime } = load('report-overtime', {
   './attendance-time': time, './attendance-worked': worked, './attendance-overtime': overtime,
 });
 const { calculatePaymentCents } = load('report-payment');
-const { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, summarizeTimesheetHours } = load('report-timesheet', {
+const { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, groupTimesheetsByEmployee, summarizeTimesheetHours } = load('report-timesheet', {
   './attendance-time': time, './attendance-worked': worked,
 });
 const employee = (id, modalidade) => ({
@@ -172,4 +172,30 @@ test('timesheet keeps an unfinished earlier shift and counts the explicitly star
   assert.equal(result.rows[1].workedMinutes, 600);
   assert.equal(summarizeTimesheetHours(result)[0].workedMinutes, 600);
   assert.equal(summarizeTimesheetHours(result)[0].open, 1);
+});
+
+test('individual timesheets include every employee and keep shifts and anomalies separate by id', () => {
+  const employees = [
+    { ...employee('b', 'diarista'), name: 'Mesmo nome' },
+    { ...employee('a', 'mensalista'), name: 'Mesmo nome' },
+    { ...employee('empty', 'diarista'), name: 'Sem marcações' },
+  ];
+  const punches = [
+    ...shift('a', ['2026-11-10T11:00:00Z', '2026-11-10T15:00:00Z', '2026-11-10T16:00:00Z', '2026-11-10T20:00:00Z'], 'pending'),
+    { employeeId: 'b', type: 'saida', recordedAt: '2026-11-10T11:00:00Z', status: 'confirmed' },
+    { employeeId: 'b', type: 'entrada', recordedAt: '2026-11-11T11:00:00Z', status: 'confirmed' },
+  ];
+  const timesheet = buildReportTimesheet(employees, punches, '2026-11-10', '2026-11-11');
+  const groups = groupTimesheetsByEmployee(employees, timesheet);
+  const byId = Object.fromEntries(groups.map((group) => [group.employee.id, group.timesheet]));
+  assert.equal(groups.length, 3);
+  assert.equal(byId.a.rows.length, 1);
+  assert.equal(byId.a.rows[0].pending, true);
+  assert.equal(summarizeTimesheetHours(byId.a)[0].workedMinutes, 480);
+  assert.equal(byId.a.anomalies.length, 0);
+  assert.equal(byId.b.rows[0].workedMinutes, null);
+  assert.equal(byId.b.anomalies.length, 1);
+  assert.equal(byId.empty.rows.length, 0);
+  assert.equal(byId.empty.anomalies.length, 0);
+  assert.throws(() => groupTimesheetsByEmployee([], timesheet), /funcionário que não foi carregado/);
 });

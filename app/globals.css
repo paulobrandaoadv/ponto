@@ -1148,6 +1148,10 @@ th {
   margin-bottom: 16px;
 }
 
+.timesheet-by-employee {
+  display: none;
+}
+
 @media print {
   @page {
     size: A4 portrait;
@@ -1234,6 +1238,18 @@ th {
 
   body.print-timesheet .timesheet-print-period {
     display: block;
+  }
+
+  body.print-timesheet-all .timesheet-combined {
+    display: none;
+  }
+
+  body.print-timesheet-all .timesheet-by-employee {
+    display: block;
+  }
+
+  body.print-timesheet-all .timesheet-employee + .timesheet-employee {
+    break-before: page;
   }
 
   body.print-timesheet .timesheet-print .table-wrap {
