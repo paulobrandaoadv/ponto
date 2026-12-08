@@ -30,7 +30,7 @@ import { cpfDigits, cpfSearchPattern, displayCpf, formatCpfInput, sameCpf } from
 import { calculateWorkedHours, filterWorkedDays, getEmployeePunchEvent, getWorkIntervals } from '@/lib/attendance-worked';
 import { dashboardPeople } from '@/lib/dashboard-people';
 import { calculateReportOvertime } from '@/lib/report-overtime';
-import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, groupTimesheetsByEmployee, summarizeTimesheetHours } from '@/lib/report-timesheet';
+import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, formatTimesheetPdfTitle, groupTimesheetsByEmployee, summarizeTimesheetHours } from '@/lib/report-timesheet';
 import { calculateAdvanceSimulation, calculatePaymentCents, parseHourlyRateCents } from '@/lib/report-payment';
 import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt } from '@/lib/employee-receipts';
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
@@ -292,6 +292,7 @@ export default function DashboardPage() {
   });
   const [reportTo, setReportTo] = useState(() => localDate(new Date()));
   const [reportEmployeeId, setReportEmployeeId] = useState('');
+  const timesheetOriginalTitleRef = useRef<string | null>(null);
   const [reportHourlyRate, setReportHourlyRate] = useState('');
   const [reportExportType, setReportExportType] = useState<'completa' | 'dia'>('completa');
   const [reportEntries, setReportEntries] = useState<AttendanceEntry[]>([]);
@@ -332,14 +333,20 @@ export default function DashboardPage() {
     () => selectedAttendanceRecords(filteredPendingAttendance, selectedReviewIds),
     [filteredPendingAttendance, selectedReviewIds],
   );
+  const clearTimesheetPrint = useCallback(() => {
+    document.body.classList.remove('print-timesheet', 'print-timesheet-all');
+    if (timesheetOriginalTitleRef.current !== null) {
+      document.title = timesheetOriginalTitleRef.current;
+      timesheetOriginalTitleRef.current = null;
+    }
+  }, []);
   useEffect(() => {
-    const clearTimesheetPrint = () => document.body.classList.remove('print-timesheet', 'print-timesheet-all');
     window.addEventListener('afterprint', clearTimesheetPrint);
     return () => {
       window.removeEventListener('afterprint', clearTimesheetPrint);
       clearTimesheetPrint();
     };
-  }, []);
+  }, [clearTimesheetPrint]);
   const isManager = userRole === 'admin' || userRole === 'gestor';
   const isAdmin = userRole === 'admin';
   const isEmployee = userRole === 'funcionario';
@@ -1095,12 +1102,23 @@ export default function DashboardPage() {
   };
 
   const handlePrintTimesheet = (allEmployees = false) => {
-    document.body.classList.add('print-timesheet');
-    if (allEmployees) document.body.classList.add('print-timesheet-all');
+    if (timesheetOriginalTitleRef.current !== null) {
+      setErrorMessage('A impressão anterior ainda está aberta.');
+      return;
+    }
     try {
+      const employeeName: string | null = reportEmployeeId
+        ? employees.find((employee) => employee.id === reportEmployeeId)?.name ?? null
+        : null;
+      if (reportEmployeeId && employeeName === null) throw new Error('Funcionário não encontrado. Consulte o período novamente.');
+      const title = formatTimesheetPdfTitle(employeeName, reportFrom, reportTo);
+      timesheetOriginalTitleRef.current = document.title;
+      document.title = title;
+      document.body.classList.add('print-timesheet');
+      if (allEmployees) document.body.classList.add('print-timesheet-all');
       window.print();
     } catch (error) {
-      document.body.classList.remove('print-timesheet', 'print-timesheet-all');
+      clearTimesheetPrint();
       setErrorMessage(`Não foi possível abrir a impressão: ${error instanceof Error ? error.message : 'erro desconhecido'}.`);
     }
   };

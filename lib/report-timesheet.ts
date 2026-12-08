@@ -1,8 +1,21 @@
-import { attendanceDate, attendanceTime } from './attendance-time';
+import { attendanceDate, attendanceTime, nextAttendanceDate } from './attendance-time';
 import { collectWorkShifts, getWorkIntervals, splitWorkSessionByDay, type WorkSessionPunch } from './attendance-worked';
 
 type ReportPunch = WorkSessionPunch & { employeeId: string };
 type ReportEmployee = { id: string; name: string };
+
+export function formatTimesheetPdfTitle(employeeName: string | null, from: string, to: string) {
+  nextAttendanceDate(from);
+  nextAttendanceDate(to);
+  if (from > to) throw new Error('Informe um período válido para imprimir o quadro.');
+  const period = from.slice(0, 7) === to.slice(0, 7)
+    ? `${new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' }).format(new Date(`${from}T12:00:00Z`))} ${from.slice(0, 4)}`
+    : `${from.split('-').reverse().join('-')} a ${to.split('-').reverse().join('-')}`;
+  if (employeeName === null) return `Relatório de ${period}`;
+  const name = employeeName.replace(/[\u0000-\u001f<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+  if (!name) throw new Error('Não foi possível identificar o funcionário para imprimir o quadro.');
+  return `${name} - ${period}`;
+}
 
 export function formatReportTimesheetPunch(punch: WorkSessionPunch, entryDate: string) {
   const date = attendanceDate(new Date(punch.recordedAt));

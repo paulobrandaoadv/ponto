@@ -23,7 +23,7 @@ const { calculateReportOvertime } = load('report-overtime', {
   './attendance-time': time, './attendance-worked': worked, './attendance-overtime': overtime,
 });
 const { calculatePaymentCents } = load('report-payment');
-const { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, groupTimesheetsByEmployee, summarizeTimesheetHours } = load('report-timesheet', {
+const { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, formatTimesheetPdfTitle, groupTimesheetsByEmployee, summarizeTimesheetHours } = load('report-timesheet', {
   './attendance-time': time, './attendance-worked': worked,
 });
 const employee = (id, modalidade) => ({
@@ -198,4 +198,13 @@ test('individual timesheets include every employee and keep shifts and anomalies
   assert.equal(byId.empty.rows.length, 0);
   assert.equal(byId.empty.anomalies.length, 0);
   assert.throws(() => groupTimesheetsByEmployee([], timesheet), /funcionário que não foi carregado/);
+});
+
+test('timesheet PDF title identifies the employee or group and the selected period', () => {
+  assert.equal(formatTimesheetPdfTitle('Fernanda marques', '2026-11-01', '2026-11-30'), 'Fernanda marques - novembro 2026');
+  assert.equal(formatTimesheetPdfTitle(null, '2026-12-01', '2026-12-31'), 'Relatório de dezembro 2026');
+  assert.equal(formatTimesheetPdfTitle('João / Silva:*', '2026-11-15', '2027-01-02'), 'João Silva - 15-11-2026 a 02-01-2027');
+  assert.equal(formatTimesheetPdfTitle(null, '2026-11-15', '2027-01-02'), 'Relatório de 15-11-2026 a 02-01-2027');
+  assert.throws(() => formatTimesheetPdfTitle('A', '2026-02-30', '2026-03-01'), /data válida/);
+  assert.throws(() => formatTimesheetPdfTitle('A', '2026-12-01', '2026-11-30'), /período válido/);
 });
