@@ -1,5 +1,6 @@
 -- Apply after continuous_work_sessions.sql and block_duplicate_employee_entry.sql.
 -- Reconciles only unambiguous sequences after a manager's manual insertion.
+-- This script can also be reapplied after restart_incomplete_shift.sql.
 begin;
 
 create or replace function public.reconcile_late_attendance()
@@ -84,6 +85,10 @@ begin
         where s.employee_id = new.employee_id and s.id <> session_row.id
           and s.started_at <= last_time
           and (s.ended_at is null or s.ended_at >= session_row.started_at)
+          and (s.status <> 'closed' or exists (
+            select 1 from public.attendance_records other_record
+            where other_record.work_session_id = s.id and other_record.status <> 'rejected'
+          ))
       ) and not exists (
         select 1 from public.attendance_records r
         where r.work_session_id = session_row.id and r.status <> 'rejected'

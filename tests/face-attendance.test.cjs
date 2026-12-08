@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'face-attendanc
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const context = { exports: {} };
 vm.runInNewContext(compiled, context);
-const { facePunchOptions, hasOpenSessionAfterExit, isRetryableFaceAttendanceError } = context.exports;
+const { faceExitNeedsReturnConfirmation, facePunchOptions, facePunchVerificationWarning, hasOpenSessionAfterExit, isRetryableFaceAttendanceError } = context.exports;
 
 test('detects an open database session after the latest exit', () => {
   assert.equal(hasOpenSessionAfterExit('saida', true), true);
@@ -22,6 +22,20 @@ test('only entry is offered after a completed shift, not when a shift crosses mi
   assert.deepEqual(Array.from(facePunchOptions('saida')), ['entrada']);
   assert.deepEqual(Array.from(facePunchOptions('retorno_almoco')), ['entrada', 'saida_almoco', 'retorno_almoco', 'saida']);
   assert.deepEqual(Array.from(facePunchOptions(null)), ['entrada', 'saida_almoco', 'retorno_almoco', 'saida']);
+});
+
+test('asks for confirmation before an exit when the interval has no return', () => {
+  assert.equal(faceExitNeedsReturnConfirmation('saida_almoco', 'saida'), true);
+  assert.equal(faceExitNeedsReturnConfirmation('saida_almoco', 'retorno_almoco'), false);
+  assert.equal(faceExitNeedsReturnConfirmation('retorno_almoco', 'saida'), false);
+});
+
+test('warns when a saved facial punch cannot be verified or linked to a shift', () => {
+  assert.match(facePunchVerificationWarning(true, null, null, false), /não foi possível verificar/);
+  assert.match(facePunchVerificationWarning(false, null, null, false), /precisa de revisão/);
+  assert.match(facePunchVerificationWarning(false, 'session', 'erro', false), /precisa de revisão/);
+  assert.match(facePunchVerificationWarning(false, 'session', null, true), /precisa de revisão/);
+  assert.equal(facePunchVerificationWarning(false, 'session', null, false), '');
 });
 
 test('only recognized server-side punch rejections allow choosing another facial punch', () => {

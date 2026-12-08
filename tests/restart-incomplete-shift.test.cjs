@@ -41,6 +41,7 @@ test('separates incomplete shifts, preserves corrections, and supports facial an
     await db.exec('alter table attendance_alert_settings add column auto_resolve_daily boolean not null default false');
     const migration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'restart_incomplete_shift.sql'), 'utf8');
     await db.exec(migration);
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'supabase', 'reconcile_late_attendance.sql'), 'utf8'));
     await db.exec(`
       insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
       values ('10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001',
@@ -152,6 +153,47 @@ test('separates incomplete shifts, preserves corrections, and supports facial an
     await assert.rejects(db.query(`select record_own_attendance(null,null,-20,-54,5,
       '30000000-0000-0000-0000-000000000009','saida')`), /horário da marcação não é posterior/);
     assert.equal((await db.query("select status from work_sessions where employee_id='10000000-0000-0000-0000-000000000003'")).rows[0].status, 'open');
+
+    await db.exec(`
+      select set_config('test.role', 'admin', false);
+      insert into employees values ('10000000-0000-0000-0000-000000000004',
+        '00000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000004', 'ativo', null);
+      insert into attendance_records(id,employee_id,company_id,event_type,recorded_at,status,source)
+      values ('50000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000004',
+        '00000000-0000-0000-0000-000000000001','entrada',now()-interval '12 hours','pending','web_face');
+      update attendance_records set status='rejected' where id='50000000-0000-0000-0000-000000000001';
+      insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001',
+        'entrada',now()-interval '14 hours','confirmed','web');
+      select set_config('request.jwt.claim.sub', '20000000-0000-0000-0000-000000000004', false);
+      select set_config('test.role', 'funcionario', false);
+      insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001',
+        'saida_almoco',now()-interval '10 hours','confirmed','web_face');
+      insert into attendance_records(id,employee_id,company_id,event_type,recorded_at,status,source)
+      values ('50000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000004',
+        '00000000-0000-0000-0000-000000000001','saida',now()-interval '1 hour','confirmed','web_face');
+    `);
+    assert.equal((await db.query("select work_session_id from attendance_records where id='50000000-0000-0000-0000-000000000002'")).rows[0].work_session_id, null);
+    await db.exec(`
+      select set_config('test.role', 'admin', false);
+      insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001',
+        'retorno_almoco',now()-interval '8 hours','confirmed','web');
+    `);
+    const reconciled = (await db.query(`
+      select s.id,s.status,s.ended_at,r.work_session_id,r.status as exit_status
+      from work_sessions s join attendance_records r on r.id='50000000-0000-0000-0000-000000000002'
+      join attendance_records entry on entry.work_session_id=s.id and entry.event_type='entrada' and entry.status='confirmed'
+      where s.employee_id='10000000-0000-0000-0000-000000000004'
+    `)).rows[0];
+    assert.equal(reconciled.status, 'closed');
+    assert.ok(reconciled.ended_at);
+    assert.equal(reconciled.work_session_id, reconciled.id);
+    assert.equal(reconciled.exit_status, 'confirmed');
+    assert.equal((await db.query("select status from attendance_records where id='50000000-0000-0000-0000-000000000001'")).rows[0].status, 'rejected');
+    assert.equal((await db.query(`select count(*)::int as n from audit_logs
+      where record_id='50000000-0000-0000-0000-000000000002' and action='attendance_session_reconciled'`)).rows[0].n, 1);
   } finally {
     await db.close();
   }

@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import FaceCamera from '@/components/FaceCamera';
 import NetworkStatusBanner from '@/components/NetworkStatusBanner';
 import PasswordInput from '@/components/PasswordInput';
-import { facePunchOptions, hasOpenSessionAfterExit, isRetryableFaceAttendanceError, type FacePunchType } from '@/lib/face-attendance';
+import { faceExitNeedsReturnConfirmation, facePunchOptions, facePunchVerificationWarning, hasOpenSessionAfterExit, isRetryableFaceAttendanceError, type FacePunchType } from '@/lib/face-attendance';
 import { FaceRecognitionError } from '@/lib/face-recognition';
 import { requestAttendanceLocation } from '@/lib/attendance-location';
 import { supabase } from '@/lib/supabase';
@@ -181,6 +181,9 @@ export default function LoginPage() {
     if (startsNewShift && !window.confirm(
       'Iniciar uma nova jornada? A jornada anterior continuará incompleta e será enviada para revisão. Não serão criados horários de saída.',
     )) return;
+    if (faceExitNeedsReturnConfirmation(lastFacePunchType, eventType) && !window.confirm(
+      'Há uma saída para intervalo sem retorno registrado. Se você está voltando do intervalo, escolha "Retorno do intervalo". Se esta é realmente sua saída definitiva, ela será registrada, mas a jornada precisará de revisão. Continuar com a saída definitiva?',
+    )) return;
     facePunchInFlight.current = true;
 
     setMode('processing');
@@ -240,6 +243,23 @@ export default function LoginPage() {
       return;
     }
 
+    let verificationWarning: string;
+    try {
+      const [savedResult, alertsResult] = await Promise.all([
+        supabase.from('attendance_records').select('work_session_id, work_session_error').eq('id', recordId).single(),
+        supabase.from('attendance_alerts').select('id').eq('attendance_record_id', recordId)
+          .eq('alert_type', 'inconsistent_sequence').limit(1),
+      ]);
+      verificationWarning = facePunchVerificationWarning(
+        Boolean(savedResult.error || alertsResult.error || !savedResult.data),
+        savedResult.data?.work_session_id ?? null,
+        savedResult.data?.work_session_error ?? null,
+        Boolean(alertsResult.data?.length),
+      );
+    } catch {
+      verificationWarning = facePunchVerificationWarning(true, null, null, false);
+    }
+
     let signOutFailed = false;
     try {
       const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' });
@@ -253,10 +273,10 @@ export default function LoginPage() {
     }
 
     setAttempts(0);
-    setError('');
+    setError(verificationWarning);
     setSuccessMessage(
       signOutFailed
-        ? `${facePunchLabels[eventType]} registrada. ${pendingFacePunch.employeeName}. A sessão foi removida deste aparelho; avise o administrador se esta mensagem persistir.`
+        ? `${facePunchLabels[eventType]} registrada. ${pendingFacePunch.employeeName}. Não foi possível confirmar a saída da conta neste aparelho; avise o administrador.`
         : `${facePunchLabels[eventType]} registrada. ${pendingFacePunch.employeeName}${startsNewShift ? '. A jornada anterior ficou incompleta e será revisada.' : ''}`,
     );
     setPendingFacePunch(null);
@@ -377,7 +397,7 @@ export default function LoginPage() {
                 Tentativas: {attempts} de 3
               </p>
             </> : (
-              <button type="button" className="btn primary" onClick={() => setSuccessMessage('')} style={{ width: '100%' }}>
+              <button type="button" className="btn primary" onClick={() => { setSuccessMessage(''); setError(''); }} style={{ width: '100%' }}>
                 Iniciar próxima leitura
               </button>
             )}
@@ -393,6 +413,9 @@ export default function LoginPage() {
               A virada do dia não encerra a jornada. Após a saída definitiva, a próxima marcação é uma entrada.
               Marcações iguais em sequência e novas entradas com jornada aberta são bloqueadas; outras marcações fora da sequência serão sinalizadas para revisão.
             </p>
+            {lastFacePunchType === 'saida_almoco' ? (
+              <p className="subtle">A última marcação foi saída para intervalo. Ao voltar, escolha retorno do intervalo.</p>
+            ) : null}
             {facePunchOptions(lastFacePunchType).map((eventType) => (
               <button
                 key={eventType}

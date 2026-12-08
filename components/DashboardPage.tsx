@@ -1841,9 +1841,9 @@ export default function DashboardPage() {
         .eq('alert_type', 'inconsistent_sequence').limit(1),
     ]);
     if (savedResult.error || alertsResult.error || !savedResult.data) {
-      setErrorMessage('A marcação foi salva, mas não foi possível verificar a jornada. Consulte Jornadas para Revisar antes de continuar.');
+      setErrorMessage('A marcação foi salva, mas não foi possível verificar a jornada. Confira as marcações no relatório; não registre a mesma marcação novamente.');
     } else if (savedResult.data.work_session_error || !savedResult.data.work_session_id || alertsResult.data.length) {
-      setErrorMessage('A marcação foi salva, mas a jornada precisa de revisão. Confira Jornadas para Revisar; não registre a mesma marcação novamente.');
+      setErrorMessage('A marcação foi salva, mas a jornada precisa de revisão. Confira a sequência de marcações no relatório e lance os horários faltantes; não registre a mesma marcação novamente.');
     } else {
       setMessage('Marcação salva no Supabase como pendente de confirmação.');
     }
