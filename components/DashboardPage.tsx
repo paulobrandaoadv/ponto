@@ -31,6 +31,7 @@ import { calculateWorkedHours, filterWorkedDays, getEmployeePunchEvent, getWorkI
 import { dashboardPeople } from '@/lib/dashboard-people';
 import { calculateReportOvertime } from '@/lib/report-overtime';
 import { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, formatTimesheetPdfTitle, groupTimesheetsByEmployee, summarizeTimesheetHours } from '@/lib/report-timesheet';
+import { isUnclosedShiftFollowedByNewShift } from '@/lib/incomplete-shift-alerts';
 import { calculateAdvanceSimulation, calculatePaymentCents, parseHourlyRateCents } from '@/lib/report-payment';
 import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt } from '@/lib/employee-receipts';
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
@@ -84,6 +85,7 @@ type AttendanceAlert = {
   sessionStatus: string | null;
   startedAt: string | null;
   endedAt: string | null;
+  newShiftStartedAt: string | null;
   workedMinutes: number | null;
   breakMinutes: number | null;
 };
@@ -312,7 +314,6 @@ export default function DashboardPage() {
   const [autoResolveAlerts, setAutoResolveAlerts] = useState<boolean | null>(null);
   const [autoResolveAlertsError, setAutoResolveAlertsError] = useState('');
   const [alertEmployeeFilter, setAlertEmployeeFilter] = useState('');
-  const [alertTypeFilter, setAlertTypeFilter] = useState('');
   const [alertStatusFilter, setAlertStatusFilter] = useState('');
   const [alertFrom, setAlertFrom] = useState('');
   const [alertTo, setAlertTo] = useState('');
@@ -799,6 +800,7 @@ export default function DashboardPage() {
             const sessionIds = Array.from(new Set(rows.flatMap((row) => row.work_session_id ? [row.work_session_id] : [])));
             const sessionMap = new Map<string, { started_at: string; ended_at: string | null; status: string }>();
             const sessionPunches = new Map<string, Array<{ type: string; recordedAt: string; status: string }>>();
+            const newShiftByPreviousSession = new Map<string, { employeeId: string; startedAt: string }>();
             if (sessionIds.length) {
               const { data: sessions, error: sessionsError } = await supabase
                 .from('work_sessions')
@@ -826,6 +828,25 @@ export default function DashboardPage() {
               if (sessionsError || punchesError) {
                 alertLoadError = `Não foi possível carregar os detalhes das jornadas: ${sessionsError?.message || punchesError?.message}`;
               } else {
+                const { data: newShiftEntries, error: newShiftEntriesError } = await supabase
+                  .from('attendance_records')
+                  .select('employee_id, work_session_id, previous_work_session_id, recorded_at')
+                  .in('previous_work_session_id', sessionIds)
+                  .eq('event_type', 'entrada')
+                  .eq('starts_new_shift', true)
+                  .in('status', ['confirmed', 'pending']);
+                if (newShiftEntriesError) {
+                  alertLoadError = `Não foi possível verificar as novas jornadas iniciadas: ${newShiftEntriesError.message}`;
+                } else {
+                  for (const entry of newShiftEntries || []) {
+                    if (entry.previous_work_session_id && entry.work_session_id) {
+                      newShiftByPreviousSession.set(entry.previous_work_session_id, {
+                        employeeId: entry.employee_id,
+                        startedAt: entry.recorded_at,
+                      });
+                    }
+                  }
+                }
                 for (const session of sessions || []) {
                   sessionMap.set(session.id, { started_at: session.started_at, ended_at: session.ended_at, status: session.status });
                 }
@@ -867,6 +888,8 @@ export default function DashboardPage() {
                 }
               }
               const employee = loadedEmployees.find((item) => item.id === row.employee_id);
+              const nextShift = row.work_session_id ? newShiftByPreviousSession.get(row.work_session_id) : null;
+              const newShiftStartedAt = nextShift && nextShift.employeeId === row.employee_id ? nextShift.startedAt : null;
               return {
                 id: row.id,
                 employeeId: row.employee_id,
@@ -882,6 +905,7 @@ export default function DashboardPage() {
                 sessionStatus: session?.status || null,
                 startedAt: session?.started_at || null,
                 endedAt: session?.ended_at || null,
+                newShiftStartedAt,
                 workedMinutes: session && session.status !== 'needs_review' ? Math.floor(workedMilliseconds / 60000) : null,
                 breakMinutes: session && session.status !== 'needs_review' ? Math.floor(breakMilliseconds / 60000) : null,
               };
@@ -923,14 +947,17 @@ export default function DashboardPage() {
       people,
     };
   }, [attendance, employees]);
-  const filteredAttendanceAlerts = useMemo(() => attendanceAlerts.filter((alert) => {
+  const actionableIncompleteShiftAlerts = useMemo(
+    () => attendanceAlerts.filter(isUnclosedShiftFollowedByNewShift),
+    [attendanceAlerts],
+  );
+  const filteredAttendanceAlerts = useMemo(() => actionableIncompleteShiftAlerts.filter((alert) => {
     const date = localDate(new Date(alert.startedAt || alert.createdAt));
     return (!alertEmployeeFilter || alert.employeeId === alertEmployeeFilter) &&
-      (!alertTypeFilter || alert.alertType === alertTypeFilter) &&
       (!alertStatusFilter || alert.status === alertStatusFilter) &&
       (!alertFrom || date >= alertFrom) &&
       (!alertTo || date <= alertTo);
-  }), [alertEmployeeFilter, alertFrom, alertStatusFilter, alertTo, alertTypeFilter, attendanceAlerts]);
+  }), [actionableIncompleteShiftAlerts, alertEmployeeFilter, alertFrom, alertStatusFilter, alertTo]);
 
   const handleReportSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1814,9 +1841,9 @@ export default function DashboardPage() {
         .eq('alert_type', 'inconsistent_sequence').limit(1),
     ]);
     if (savedResult.error || alertsResult.error || !savedResult.data) {
-      setErrorMessage('A marcação foi salva, mas não foi possível verificar a jornada. Consulte Jornadas com Alertas antes de continuar.');
+      setErrorMessage('A marcação foi salva, mas não foi possível verificar a jornada. Consulte Jornadas para Revisar antes de continuar.');
     } else if (savedResult.data.work_session_error || !savedResult.data.work_session_id || alertsResult.data.length) {
-      setErrorMessage('A marcação foi salva, mas a jornada precisa de revisão. Confira Jornadas com Alertas; não registre a mesma marcação novamente.');
+      setErrorMessage('A marcação foi salva, mas a jornada precisa de revisão. Confira Jornadas para Revisar; não registre a mesma marcação novamente.');
     } else {
       setMessage('Marcação salva no Supabase como pendente de confirmação.');
     }
@@ -2246,7 +2273,7 @@ export default function DashboardPage() {
                 className={`nav-link ${activeView === 'alerts' ? 'active' : ''}`}
                 onClick={() => setActiveView('alerts')}
               >
-                Jornadas com Alertas ({attendanceAlerts.filter((alert) => alert.status === 'pending').length})
+                Jornadas para Revisar ({actionableIncompleteShiftAlerts.length})
               </button>
             </>
           ) : null}
@@ -2262,7 +2289,7 @@ export default function DashboardPage() {
       <main className="main-panel">
         <header className="topbar">
           <div>
-            <h1>{activeView === 'dashboard' ? 'Dashboard' : activeView === 'point' ? isEmployee ? 'Meu ponto' : 'Registro de ponto' : activeView === 'employees' ? 'Funcionários' : activeView === 'administrators' ? 'Administradores' : activeView === 'approvals' ? 'Revisar marcações' : activeView === 'alerts' ? 'Jornadas com Alertas' : activeView === 'receipts' ? 'Recibos e vales' : 'Relatórios'}</h1>
+            <h1>{activeView === 'dashboard' ? 'Dashboard' : activeView === 'point' ? isEmployee ? 'Meu ponto' : 'Registro de ponto' : activeView === 'employees' ? 'Funcionários' : activeView === 'administrators' ? 'Administradores' : activeView === 'approvals' ? 'Revisar marcações' : activeView === 'alerts' ? 'Jornadas para Revisar' : activeView === 'receipts' ? 'Recibos e vales' : 'Relatórios'}</h1>
             <div className="subtle">Sistema de controle de ponto</div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -3463,11 +3490,10 @@ export default function DashboardPage() {
 
         {isManager && activeView === 'alerts' && (
           <div className="panel">
-            <h3>Jornadas com Alertas</h3>
+            <h3>Jornadas para Revisar</h3>
             <p className="subtle">
-              Os alertas são operacionais e não substituem a análise da legislação, da categoria ou de acordos coletivos.
-              Intervalos curtos são comparados ao intervalo cadastrado na escala, não a um mínimo legal.
-              Escalas flexíveis sem horários definidos não geram alertas de horário fora da escala.
+              São exibidas somente jornadas sem fechamento que foram seguidas por uma nova entrada do funcionário.
+              Outros alertas operacionais continuam preservados no histórico, mas não aparecem nesta lista.
             </p>
             <div className="panel" style={{ marginBottom: 16 }}>
               <strong>Encerramento automático diário</strong>
@@ -3517,15 +3543,6 @@ export default function DashboardPage() {
                     <input id="alertTo" type="date" value={alertTo} onChange={(event) => setAlertTo(event.target.value)} />
                   </div>
                   <div className="field">
-                    <label htmlFor="alertTypeFilter">Tipo de alerta</label>
-                    <select id="alertTypeFilter" value={alertTypeFilter} onChange={(event) => setAlertTypeFilter(event.target.value)}>
-                      <option value="">Todos</option>
-                      {Array.from(new Set(attendanceAlerts.map((alert) => alert.alertType))).map((type) => (
-                        <option key={type} value={type}>{displayAlertType(type)}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
                     <label htmlFor="alertStatusFilter">Situação</label>
                     <select id="alertStatusFilter" value={alertStatusFilter} onChange={(event) => setAlertStatusFilter(event.target.value)}>
                       <option value="">Todas</option>
@@ -3536,7 +3553,7 @@ export default function DashboardPage() {
                     </select>
                   </div>
                 </div>
-                <p className="subtle">{filteredAttendanceAlerts.length} alerta(s) encontrados.</p>
+                <p className="subtle">{filteredAttendanceAlerts.length} jornada(s) sem fechamento com nova entrada.</p>
                 <div className="attendance-alert-list">
                   {filteredAttendanceAlerts.map((alert) => (
                     <article className="attendance-alert-card" key={alert.id}>
@@ -3544,6 +3561,7 @@ export default function DashboardPage() {
                       <dl className="attendance-alert-details">
                         <div><dt>Entrada</dt><dd>{alert.startedAt ? `${localDate(new Date(alert.startedAt))} ${localTime(new Date(alert.startedAt))}` : '—'}</dd></div>
                         <div><dt>Saída</dt><dd>{alert.endedAt ? `${localDate(new Date(alert.endedAt))} ${localTime(new Date(alert.endedAt))}` : alert.sessionStatus === 'needs_review' ? 'Pendente de revisão' : 'Em andamento'}</dd></div>
+                        <div><dt>Nova entrada</dt><dd>{alert.newShiftStartedAt ? `${localDate(new Date(alert.newShiftStartedAt))} ${localTime(new Date(alert.newShiftStartedAt))}` : '—'}</dd></div>
                         <div><dt>Trabalhadas</dt><dd>{alert.workedMinutes === null ? '—' : formatOvertimeMinutes(alert.workedMinutes)}</dd></div>
                         <div><dt>Intervalos</dt><dd>{alert.breakMinutes === null ? '—' : formatOvertimeMinutes(alert.breakMinutes)}</dd></div>
                       </dl>
@@ -3554,8 +3572,9 @@ export default function DashboardPage() {
                         {alert.attendanceRecordId ? <div className="subtle">Marcação: {alert.attendanceRecordId}</div> : null}
                       </div>
                       <div className="attendance-alert-action">
-                        <strong>Situação / providência</strong>
+                        <strong>Situação do alerta</strong>
                         <div>{displayAlertStatus(alert.status)}</div>
+                        <div className="subtle">A jornada permanece pendente de revisão até que os horários faltantes sejam corrigidos.</div>
                         {alert.resolutionNotes ? <div className="subtle">{alert.resolutionNotes}</div> : null}
                         {alert.status !== 'resolved' ? (
                           <>
