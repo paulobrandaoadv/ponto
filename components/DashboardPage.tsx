@@ -274,6 +274,7 @@ export default function DashboardPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const employeeFeedbackRef = useRef<HTMLDivElement>(null);
   const [todayLoadError, setTodayLoadError] = useState('');
   const [peopleDialog, setPeopleDialog] = useState<'collaborators' | 'present' | 'late' | 'missing' | null>(null);
   const peopleDialogRef = useRef<HTMLDialogElement>(null);
@@ -376,6 +377,12 @@ export default function DashboardPage() {
       employeeActionFormRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }, [linkingEmployeeId, resettingPasswordEmployeeId]);
+
+  useEffect(() => {
+    if (activeView === 'employees' && (message || errorMessage)) {
+      employeeFeedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeView, errorMessage, message]);
 
   useEffect(() => {
     if (administratorAction) {
@@ -2267,7 +2274,7 @@ export default function DashboardPage() {
         <NetworkStatusBanner />
 
         {errorMessage ? (
-          <div className="panel" role="alert" style={{ marginBottom: 18, borderColor: '#d95a5a', color: '#a63232' }}>
+          <div ref={employeeFeedbackRef} className="panel" role="alert" style={{ marginBottom: 18, borderColor: '#d95a5a', color: '#a63232' }}>
             {errorMessage}
           </div>
         ) : null}
@@ -2282,7 +2289,7 @@ export default function DashboardPage() {
           </div>
         ) : null}
         {message ? (
-          <div className="panel" role="status" style={{ marginBottom: 18, borderColor: '#1ea67a', color: '#147653' }}>
+          <div ref={employeeFeedbackRef} className="panel" role="status" style={{ marginBottom: 18, borderColor: '#1ea67a', color: '#147653' }}>
             {message}
           </div>
         ) : null}
