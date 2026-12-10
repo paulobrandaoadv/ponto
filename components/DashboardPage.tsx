@@ -3222,8 +3222,8 @@ export default function DashboardPage() {
             <p className="subtle">
               A revisão altera apenas o status. Data, hora, tipo e demais dados da marcação permanecem preservados.
             </p>
-            <div className="form-grid" style={{ marginBottom: 16 }}>
-              <div className="field">
+            <div className="review-filters">
+              <div className="field review-filter-employee">
                 <label htmlFor="reviewEmployeeId">Funcionário</label>
                 <select
                   id="reviewEmployeeId"
@@ -3240,7 +3240,7 @@ export default function DashboardPage() {
                   ))}
                 </select>
               </div>
-              <div className="field">
+              <div className="field review-filter-month">
                 <label htmlFor="reviewMonth">Mês da marcação</label>
                 <input
                   id="reviewMonth"
@@ -3254,9 +3254,9 @@ export default function DashboardPage() {
                   }}
                 />
               </div>
-              <div className="field">
+              <div className="field review-filter-date">
                 <label htmlFor="reviewDate">Data da marcação</label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div className="review-filter-date-controls">
                   <input
                     id="reviewDate"
                     type="date"

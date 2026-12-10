@@ -445,6 +445,25 @@ main {
   grid-column: 1 / -1;
 }
 
+.review-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.review-filter-employee { width: min(100%, 260px); }
+.review-filter-month { width: min(100%, 205px); }
+.review-filter-date { max-width: 100%; }
+.review-filter-date-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.review-filter-date-controls input { width: 180px; max-width: 100%; }
+
 label {
   font-size: 0.84rem;
   font-weight: 600;
@@ -1057,6 +1076,22 @@ th {
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+  }
+
+  .review-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .review-filters > .field,
+  .review-filter-date-controls input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .review-filter-date-controls {
+    flex-wrap: nowrap;
   }
 
   .content-grid,
