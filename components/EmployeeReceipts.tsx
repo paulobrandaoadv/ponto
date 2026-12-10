@@ -27,6 +27,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
   const [knownEmployees, setKnownEmployees] = useState<Array<{ id: string; name: string }>>([]);
   const [selected, setSelected] = useState<EmployeeReceipt | null>(null);
   const [viewRequest, setViewRequest] = useState(0);
+  const [feedbackRequest, setFeedbackRequest] = useState(0);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -35,12 +36,19 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
   const requestId = useRef<string | null>(null);
   const inFlight = useRef(false);
   const receiptHeadingRef = useRef<HTMLHeadingElement>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!viewRequest) return;
     receiptHeadingRef.current?.scrollIntoView({ block: 'start' });
     receiptHeadingRef.current?.focus({ preventScroll: true });
   }, [viewRequest]);
+
+  useEffect(() => {
+    if (!feedbackRequest) return;
+    feedbackRef.current?.scrollIntoView({ block: 'center' });
+    feedbackRef.current?.focus({ preventScroll: true });
+  }, [feedbackRequest]);
 
   const load = useCallback(async () => {
     if (from && to && from > to) throw new Error('A data inicial deve ser anterior ou igual à final.');
@@ -75,6 +83,8 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
     const cents = parseHourlyRateCents(amount);
     if (!supabase || !employeeId || !date || !location.trim() || cents === null) {
       setError('Informe funcionário, data, local e valor válido maior que zero.');
+      setMessage('');
+      setFeedbackRequest((current) => current + 1);
       return;
     }
     inFlight.current = true;
@@ -88,21 +98,26 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
         p_amount_cents: cents, p_date: date, p_location: location, p_notes: notes,
       });
       if (saveError) throw new Error(saveError.message);
+      if (!data) throw new Error('O servidor não retornou o recibo registrado.');
+      if (data.cancelled_at) throw new Error('Este recibo já foi cancelado e não pode ser impresso como ativo.');
       setLocked(false);
       requestId.current = null;
       setAmount('');
       setNotes('');
-      setMessage('Recibo registrado.');
       try {
         await load();
       } catch (failure) {
         setReceipts([]);
         setError(`O recibo foi registrado, mas o histórico não foi atualizado: ${failure instanceof Error ? failure.message : 'erro de conexão'}. Consulte o histórico novamente.`);
       }
-      if (data && !data.cancelled_at) setSelected(data as EmployeeReceipt);
+      setSelected(data as EmployeeReceipt);
+      setReason('');
+      setMessage('Recibo registrado.');
+      setViewRequest((current) => current + 1);
     } catch (failure) {
       setLocked(true);
       setError(`${failure instanceof Error ? failure.message : 'Erro ao emitir recibo.'} Tente novamente com os mesmos dados; antes de alterar o formulário, confira o histórico para evitar duplicação.`);
+      setFeedbackRequest((current) => current + 1);
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -158,10 +173,13 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
   };
 
   const employee = employees.find((item) => item.id === employeeId);
+  const showReceiptFeedback = Boolean(selected && message === 'Recibo registrado.');
   return (
     <div className="panel receipts-panel">
-      {error ? <p role="alert" className="employee-overtime-error">{error}</p> : null}
-      {message ? <p role="status">{message}</p> : null}
+      {!showReceiptFeedback && (error || message) ? <div ref={feedbackRef} tabIndex={-1}>
+        {error ? <p role="alert" className="employee-overtime-error">{error}</p> : null}
+        {message ? <p role="status">{message}</p> : null}
+      </div> : null}
       <h2>Emitir recibo</h2>
       <p className="subtle">A emissão de um documento não comprova pagamento ou recebimento. Imprima e recolha a assinatura.</p>
       <form onSubmit={submit}>
@@ -231,6 +249,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
             <td><button className="btn secondary" type="button" onClick={() => {
               setSelected(item);
               setReason('');
+              setMessage('');
               setViewRequest((current) => current + 1);
             }}>Ver</button></td>
           </tr>)}
@@ -239,6 +258,10 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
       </div>
       {selected ? <section className="receipt-selection">
         <h3 ref={receiptHeadingRef} tabIndex={-1}>Recibo selecionado</h3>
+        {showReceiptFeedback ? <>
+          <p role="status" className="receipt-success">Recibo registrado com sucesso. Confira os dados e imprima ou salve em PDF.</p>
+          {error ? <p role="alert" className="employee-overtime-error">{error}</p> : null}
+        </> : null}
         {selected.cancelled_at ? <p role="alert">Cancelado: {selected.cancellation_reason}. Não pode ser impresso como recibo ativo.</p> : <>
           <button type="button" className="btn primary" disabled={busy} onClick={() => void printReceipt(selected)}>Imprimir / salvar como PDF</button>
           <div className="field"><label htmlFor="receipt-reason">Motivo do cancelamento</label>
@@ -261,7 +284,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
             <p><strong>Local e data:</strong> {selected.location}, {receiptDate(selected.receipt_date)}.</p>
             <p><strong>Nome completo do(a) funcionário(a):</strong> {selected.employee_name}</p>
             <p><strong>CPF:</strong> {displayCpf(selected.employee_cpf)}</p>
-            <p className="receipt-signature">________________________________________<br />Assinatura do(a) funcionário(a)</p>
+            <p className="receipt-signature">________________________________________<br />{selected.employee_name}</p>
           </article>
         </>}
       </section> : null}
