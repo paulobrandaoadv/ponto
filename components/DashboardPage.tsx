@@ -301,6 +301,7 @@ export default function DashboardPage() {
   const [reportEntries, setReportEntries] = useState<AttendanceEntry[]>([]);
   const [reviewEmployeeId, setReviewEmployeeId] = useState('');
   const [reviewDate, setReviewDate] = useState('');
+  const [reviewMonth, setReviewMonth] = useState(() => localDate(new Date()).slice(0, 7));
   const [manualAttendanceEmployeeId, setManualAttendanceEmployeeId] = useState('');
   const [manualAttendanceDate, setManualAttendanceDate] = useState(() => localDate(new Date()));
   const [selectedReviewIds, setSelectedReviewIds] = useState<Set<string>>(new Set());
@@ -328,8 +329,8 @@ export default function DashboardPage() {
     [attendance],
   );
   const filteredPendingAttendance = useMemo(
-    () => filterAttendanceForReview(pendingAttendance, reviewEmployeeId, reviewDate),
-    [pendingAttendance, reviewDate, reviewEmployeeId],
+    () => filterAttendanceForReview(pendingAttendance, reviewEmployeeId, reviewDate, reviewMonth || localDate(new Date()).slice(0, 7)),
+    [pendingAttendance, reviewDate, reviewEmployeeId, reviewMonth],
   );
   const selectedPendingAttendance = useMemo(
     () => selectedAttendanceRecords(filteredPendingAttendance, selectedReviewIds),
@@ -2245,7 +2246,12 @@ export default function DashboardPage() {
               </button>
               <button
                 className={`nav-link ${activeView === 'approvals' ? 'active' : ''}`}
-                onClick={() => setActiveView('approvals')}
+                onClick={() => {
+                  setReviewMonth(localDate(new Date()).slice(0, 7));
+                  setReviewDate('');
+                  setSelectedReviewIds(new Set());
+                  setActiveView('approvals');
+                }}
               >
                 Revisar marcações ({pendingAttendance.length})
               </button>
@@ -3235,6 +3241,20 @@ export default function DashboardPage() {
                 </select>
               </div>
               <div className="field">
+                <label htmlFor="reviewMonth">Mês da marcação</label>
+                <input
+                  id="reviewMonth"
+                  type="month"
+                  value={reviewMonth}
+                  disabled={saving}
+                  onChange={(event) => {
+                    setReviewMonth(event.target.value);
+                    setReviewDate('');
+                    setSelectedReviewIds(new Set());
+                  }}
+                />
+              </div>
+              <div className="field">
                 <label htmlFor="reviewDate">Data da marcação</label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <input
@@ -3244,6 +3264,7 @@ export default function DashboardPage() {
                     disabled={saving}
                     onChange={(event) => {
                       setReviewDate(event.target.value);
+                      if (event.target.value) setReviewMonth(event.target.value.slice(0, 7));
                       setSelectedReviewIds(new Set());
                     }}
                   />
@@ -3257,13 +3278,13 @@ export default function DashboardPage() {
                         setSelectedReviewIds(new Set());
                       }}
                     >
-                      Todas
+                      Todos os dias
                     </button>
                   ) : null}
                 </div>
               </div>
             </div>
-            <p className="subtle">Use os filtros de funcionário e data. Marque as caixas ao lado dos registros para escolher as marcações. Alterar qualquer filtro limpa a seleção.</p>
+            <p className="subtle">Por padrão, são exibidas as marcações do mês atual. Para consultar outro mês, selecione-o no filtro ou escolha uma data. Com o mês em branco, é usado o mês atual. O contador no menu inclui todas as pendências. Alterar qualquer filtro limpa a seleção.</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
               <button
                 type="button"
@@ -3363,9 +3384,7 @@ export default function DashboardPage() {
                   {!loading && filteredPendingAttendance.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="empty">
-                        {reviewEmployeeId || reviewDate
-                          ? 'Não há marcações pendentes para os filtros selecionados.'
-                          : 'Não há marcações pendentes para revisar.'}
+                        Não há marcações pendentes para os filtros selecionados.
                       </td>
                     </tr>
                   ) : null}

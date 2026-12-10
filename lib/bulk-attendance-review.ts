@@ -2,9 +2,11 @@ export function filterAttendanceForReview<T extends { employeeId: string; date: 
   records: T[],
   employeeId: string,
   date: string,
+  month: string,
 ) {
   return records.filter((record) =>
     (!employeeId || record.employeeId === employeeId) &&
+    record.date.slice(0, 7) === month &&
     (!date || record.date === date),
   );
 }
