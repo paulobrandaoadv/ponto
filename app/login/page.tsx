@@ -7,6 +7,7 @@ import FaceCamera from '@/components/FaceCamera';
 import NetworkStatusBanner from '@/components/NetworkStatusBanner';
 import PasswordInput from '@/components/PasswordInput';
 import { faceExitNeedsReturnConfirmation, facePunchOptions, facePunchVerificationWarning, hasOpenSessionAfterExit, isRetryableFaceAttendanceError, type FacePunchType } from '@/lib/face-attendance';
+import { attendanceDate } from '@/lib/attendance-time';
 import { FaceRecognitionError } from '@/lib/face-recognition';
 import { requestAttendanceLocation } from '@/lib/attendance-location';
 import { supabase } from '@/lib/supabase';
@@ -17,6 +18,7 @@ type FaceAuthResult = {
   matched?: boolean;
   employeeId?: string;
   employeeName?: string;
+  overnightSchedule?: boolean;
   tokenHash?: string;
   challengeId?: string;
 };
@@ -40,6 +42,8 @@ export default function LoginPage() {
     employeeName: string;
     challengeId: string;
     openSessionId: string | null;
+    startsNewDayShift: boolean;
+    continuesOvernightShift: boolean;
   } | null>(null);
   const [lastFacePunchType, setLastFacePunchType] = useState<string | null>(null);
   const facePunchInFlight = useRef(false);
@@ -145,13 +149,19 @@ export default function LoginPage() {
       }
       const { data: openSession, error: sessionReadError } = await supabase
         .from('work_sessions')
-        .select('id')
+        .select('id,started_at')
         .eq('employee_id', result.employeeId)
         .eq('status', 'open')
         .limit(1)
         .maybeSingle();
       if (sessionReadError) throw new Error(sessionReadError.message);
-      if (hasOpenSessionAfterExit(lastPunch?.event_type ?? null, Boolean(openSession))) {
+      const sessionStartedOnPreviousDay = Boolean(
+        openSession &&
+        attendanceDate(new Date(openSession.started_at)) < attendanceDate(new Date()),
+      );
+      const continuesOvernightShift = sessionStartedOnPreviousDay && Boolean(result.overnightSchedule);
+      const startsNewDayShift = sessionStartedOnPreviousDay && !continuesOvernightShift;
+      if (hasOpenSessionAfterExit(lastPunch?.event_type ?? null, Boolean(openSession)) && !startsNewDayShift) {
         setMode('punch-error');
         setError('Há uma divergência na jornada: existe uma saída registrada, mas a jornada ainda está aberta. Peça ao administrador para revisar as marcações.');
         return;
@@ -160,6 +170,8 @@ export default function LoginPage() {
         employeeName: result.employeeName,
         challengeId: result.challengeId,
         openSessionId: openSession?.id ?? null,
+        startsNewDayShift,
+        continuesOvernightShift,
       });
       setLastFacePunchType(lastPunch?.event_type ?? null);
     } catch (error) {
@@ -177,8 +189,9 @@ export default function LoginPage() {
       return;
     }
     if (facePunchInFlight.current) return;
-    const startsNewShift = eventType === 'entrada' && Boolean(pendingFacePunch.openSessionId);
-    if (startsNewShift && !window.confirm(
+    const startsNewShift = eventType === 'entrada' && Boolean(pendingFacePunch.openSessionId) &&
+      !pendingFacePunch.continuesOvernightShift;
+    if (startsNewShift && !pendingFacePunch.startsNewDayShift && !window.confirm(
       'Iniciar uma nova jornada? A jornada anterior continuará incompleta e será enviada para revisão. Não serão criados horários de saída.',
     )) return;
     if (faceExitNeedsReturnConfirmation(lastFacePunchType, eventType) && !window.confirm(
@@ -410,8 +423,8 @@ export default function LoginPage() {
         {mode === 'face-action' ? (
           <div style={{ display: 'grid', gap: 10 }}>
             <p className="subtle">
-              A virada do dia não encerra a jornada. Após a saída definitiva, a próxima marcação é uma entrada.
-              Marcações iguais em sequência e novas entradas com jornada aberta são bloqueadas; outras marcações fora da sequência serão sinalizadas para revisão.
+              A saída após a meia-noite continua pertencendo à jornada iniciada no dia anterior. Jornadas noturnas podem continuar após a virada do dia; uma nova entrada em outra data inicia outra jornada e envia a anterior para revisão.
+              Marcações fora da sequência serão sinalizadas para revisão.
             </p>
             {lastFacePunchType === 'saida_almoco' ? (
               <p className="subtle">A última marcação foi saída para intervalo. Ao voltar, escolha retorno do intervalo.</p>

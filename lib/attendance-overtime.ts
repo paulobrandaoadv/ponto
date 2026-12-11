@@ -48,6 +48,21 @@ export function parseWorkSchedule(value: string | null | undefined): WorkSchedul
   };
 }
 
+export function isOvernightWorkSchedule(value: string | null | undefined) {
+  const schedule = parseWorkSchedule(value);
+  return Boolean(schedule && schedule.start > schedule.end);
+}
+
+export function shouldStartNewDayShift(
+  sessionStartedAt: string | null | undefined,
+  schedule: string | null | undefined,
+  now = new Date(),
+) {
+  if (!sessionStartedAt || isOvernightWorkSchedule(schedule)) return false;
+  const startedAt = new Date(sessionStartedAt);
+  return Number.isFinite(startedAt.getTime()) && attendanceDate(startedAt) < attendanceDate(now);
+}
+
 export function isValidWorkSchedule(schedule: WorkSchedule) {
   const start = timeToMinutes(schedule.start);
   const lunchStart = timeToMinutes(schedule.lunchStart);

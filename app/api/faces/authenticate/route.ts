@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createFaceAdminClient, isNextResponse, isRecord } from '@/lib/face-server';
 import { isFaceDescriptor } from '@/lib/face-shared';
 import { cosineSimilarity, decryptFaceTemplate } from '@/lib/face-template';
+import { isOvernightWorkSchedule } from '@/lib/attendance-overtime';
 
 export const runtime = 'nodejs';
 
@@ -134,7 +135,7 @@ export async function POST(request: NextRequest) {
 
   const { data: employee, error: employeeError } = await admin
     .from('employees')
-    .select('id, nome')
+    .select('id, nome, jornada')
     .eq('id', best.employeeId)
     .eq('user_id', best.userId)
     .eq('company_id', best.companyId)
@@ -184,7 +185,14 @@ export async function POST(request: NextRequest) {
   }
 
   return NextResponse.json(
-    { matched: true, employeeId: employee.id, employeeName: employee.nome, tokenHash, challengeId },
+    {
+      matched: true,
+      employeeId: employee.id,
+      employeeName: employee.nome,
+      overnightSchedule: isOvernightWorkSchedule(employee.jornada),
+      tokenHash,
+      challengeId,
+    },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }

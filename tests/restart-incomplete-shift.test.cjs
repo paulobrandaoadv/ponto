@@ -42,6 +42,7 @@ test('separates incomplete shifts, preserves corrections, and supports facial an
     const migration = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'restart_incomplete_shift.sql'), 'utf8');
     await db.exec(migration);
     await db.exec(fs.readFileSync(path.join(__dirname, '..', 'supabase', 'reconcile_late_attendance.sql'), 'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname, '..', 'supabase', 'new_day_attendance.sql'), 'utf8'));
     await db.exec(`
       insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
       values ('10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001',
@@ -194,6 +195,73 @@ test('separates incomplete shifts, preserves corrections, and supports facial an
     assert.equal((await db.query("select status from attendance_records where id='50000000-0000-0000-0000-000000000001'")).rows[0].status, 'rejected');
     assert.equal((await db.query(`select count(*)::int as n from audit_logs
       where record_id='50000000-0000-0000-0000-000000000002' and action='attendance_session_reconciled'`)).rows[0].n, 1);
+
+    await db.exec(`
+      insert into employees(id,company_id,user_id,status,jornada) values
+        ('10000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001',
+          '20000000-0000-0000-0000-000000000005','ativo','07:00-11:30|13:00-17:30'),
+        ('10000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000001',
+          '20000000-0000-0000-0000-000000000006','ativo','22:00-02:00|02:30-06:00'),
+        ('10000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000001',
+          '20000000-0000-0000-0000-000000000007','ativo','07:00-11:30|13:00-17:30');
+      insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001',
+        'entrada',(date_trunc('day',now() at time zone 'America/Campo_Grande')
+          at time zone 'America/Campo_Grande')-interval '1 day'+interval '8 hours','confirmed','web');
+    `);
+    const previousDaySession = (await db.query(`select id from work_sessions
+      where employee_id='10000000-0000-0000-0000-000000000005' and status='open'`)).rows[0].id;
+    const nextDayEntry = (await db.query(`insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001',
+        'entrada',(date_trunc('day',now() at time zone 'America/Campo_Grande')
+          at time zone 'America/Campo_Grande')+interval '8 hours','pending','web')
+      returning id,work_session_id,starts_new_shift,previous_work_session_id`)).rows[0];
+    assert.notEqual(nextDayEntry.work_session_id, previousDaySession);
+    assert.equal(nextDayEntry.starts_new_shift, true);
+    assert.equal(nextDayEntry.previous_work_session_id, previousDaySession);
+    assert.equal((await db.query('select status from work_sessions where id=$1', [previousDaySession])).rows[0].status, 'needs_review');
+    assert.equal((await db.query(`select count(*)::int as n from attendance_alerts
+      where work_session_id=$1 and attendance_record_id=$2 and alert_type='unfinished_shift'`,
+    [previousDaySession, nextDayEntry.id])).rows[0].n, 1);
+    const lateExitFromPreviousShift = (await db.query(`insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001',
+        'saida',(date_trunc('day',now() at time zone 'America/Campo_Grande')
+          at time zone 'America/Campo_Grande')+interval '2 hours','confirmed','web')
+      returning work_session_id`)).rows[0];
+    assert.equal(lateExitFromPreviousShift.work_session_id, previousDaySession);
+    assert.equal((await db.query('select status from work_sessions where id=$1', [previousDaySession])).rows[0].status, 'closed');
+
+    await db.exec(`
+      insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000001',
+        'entrada',(date_trunc('day',now() at time zone 'America/Campo_Grande')
+          at time zone 'America/Campo_Grande')-interval '1 day'+interval '7 hours','confirmed','web');
+    `);
+    const overnightEndingSession = (await db.query(`select id from work_sessions
+      where employee_id='10000000-0000-0000-0000-000000000007' and status='open'`)).rows[0].id;
+    const nextMorningExit = (await db.query(`insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000001',
+        'saida',(date_trunc('day',now() at time zone 'America/Campo_Grande')
+          at time zone 'America/Campo_Grande')+interval '2 hours','confirmed','web')
+      returning id`)).rows[0];
+    assert.equal((await db.query('select work_session_id from attendance_records where id=$1', [nextMorningExit.id])).rows[0].work_session_id, overnightEndingSession);
+    assert.equal((await db.query('select status from work_sessions where id=$1', [overnightEndingSession])).rows[0].status, 'closed');
+
+    await db.exec(`
+      insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000001',
+        'entrada',(date_trunc('day',now() at time zone 'America/Campo_Grande')
+          at time zone 'America/Campo_Grande')-interval '1 day'+interval '22 hours','confirmed','web');
+    `);
+    const overnightSession = (await db.query(`select id from work_sessions
+      where employee_id='10000000-0000-0000-0000-000000000006' and status='open'`)).rows[0].id;
+    const overnightPunch = (await db.query(`insert into attendance_records(employee_id,company_id,event_type,recorded_at,status,source)
+      values ('10000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000001',
+        'saida_almoco',(date_trunc('day',now() at time zone 'America/Campo_Grande')
+          at time zone 'America/Campo_Grande')+interval '2 hours','confirmed','web')
+      returning id`)).rows[0];
+    assert.equal((await db.query('select work_session_id from attendance_records where id=$1', [overnightPunch.id])).rows[0].work_session_id, overnightSession);
+    assert.equal((await db.query('select status from work_sessions where id=$1', [overnightSession])).rows[0].status, 'open');
   } finally {
     await db.close();
   }

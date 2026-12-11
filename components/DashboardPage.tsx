@@ -14,6 +14,7 @@ import {
   formatOvertimeMinutes,
   isValidWorkSchedule,
   parseWorkSchedule,
+  shouldStartNewDayShift,
   serializeWorkSchedule,
   type OvertimePunch,
   type WorkSchedule,
@@ -308,7 +309,10 @@ export default function DashboardPage() {
   const [bulkReviewNeedsReload, setBulkReviewNeedsReload] = useState(false);
   const [employeePunchEvent, setEmployeePunchEvent] = useState<AttendanceEntry['type']>('entrada');
   const [employeeStartsNewShift, setEmployeeStartsNewShift] = useState(false);
+  const [employeeOpenSessionIsNewDay, setEmployeeOpenSessionIsNewDay] = useState(false);
   const [employeeOpenSessionId, setEmployeeOpenSessionId] = useState<string | null>(null);
+  const [employeeOpenSessionStartedAt, setEmployeeOpenSessionStartedAt] = useState<string | null>(null);
+  const [employeeLastPunchType, setEmployeeLastPunchType] = useState<string | null>(null);
   const [attendanceAlerts, setAttendanceAlerts] = useState<AttendanceAlert[]>([]);
   const [sessionProcessingErrors, setSessionProcessingErrors] = useState<SessionProcessingError[]>([]);
   const [alertsLoadError, setAlertsLoadError] = useState('');
@@ -448,6 +452,7 @@ export default function DashboardPage() {
     ? filterWorkedDays(workedHours.days, workedPeriod.from, workedPeriod.to)
     : workedHours, [workedHours, workedPeriod]);
   const scheduleDefaults = parseWorkSchedule(editingEmployee?.shift) || DEFAULT_WORK_SCHEDULE;
+  const employeeShift = employees[0]?.shift;
   const nextEmployeeEvent = workedHours.nextEvent;
   const employeeWorkState = workedHours.state;
   const effectiveEmployeePunchEvent = employeeStartsNewShift
@@ -471,15 +476,21 @@ export default function DashboardPage() {
   }, [activeView]);
 
   useEffect(() => {
-    setEmployeeStartsNewShift(false);
-    if (employeeWorkState === 'not_started' || employeeWorkState === 'closed') {
+    const openSessionIsNewDay = shouldStartNewDayShift(
+      employeeOpenSessionStartedAt,
+      employeeShift,
+    );
+    const startsNewDayShift = openSessionIsNewDay && employeeLastPunchType === 'saida';
+    setEmployeeStartsNewShift(startsNewDayShift);
+    setEmployeeOpenSessionIsNewDay(openSessionIsNewDay);
+    if (startsNewDayShift || employeeWorkState === 'not_started' || employeeWorkState === 'closed') {
       setEmployeePunchEvent('entrada');
     } else if (employeeWorkState === 'on_break') {
       setEmployeePunchEvent('retorno_almoco');
     } else {
       setEmployeePunchEvent('saida_almoco');
     }
-  }, [employeeWorkState]);
+  }, [employeeWorkState, employeeOpenSessionStartedAt, employeeLastPunchType, employeeShift]);
 
   useEffect(() => {
     const loadDashboard = async () => {
@@ -707,16 +718,40 @@ export default function DashboardPage() {
           offset += pageSize;
         }
         const { data: openSession, error: sessionReadError } = await supabase
-          .from('work_sessions').select('id').eq('employee_id', loadedEmployees[0].id)
+          .from('work_sessions').select('id,started_at').eq('employee_id', loadedEmployees[0].id)
           .eq('status', 'open').limit(1).maybeSingle();
         if (sessionReadError) {
           setEmployeeOpenSessionId(null);
+          setEmployeeOpenSessionStartedAt(null);
+          setEmployeeStartsNewShift(false);
+          setEmployeeOpenSessionIsNewDay(false);
           setOvertimeLoadError(`Não foi possível verificar a jornada aberta: ${sessionReadError.message}`);
         } else {
           setEmployeeOpenSessionId(openSession?.id ?? null);
-          const validRecords = allRecords.filter((record) => record.status !== 'rejected');
-          const lastValid = validRecords[validRecords.length - 1];
-          setEmployeeSessionConflict(hasOpenSessionAfterExit(lastValid?.type || null, Boolean(openSession)));
+          setEmployeeOpenSessionStartedAt(openSession?.started_at ?? null);
+          const { data: lastPunch, error: lastPunchError } = await supabase
+            .from('attendance_records')
+            .select('event_type')
+            .eq('employee_id', loadedEmployees[0].id)
+            .neq('status', 'rejected')
+            .order('recorded_at', { ascending: false })
+            .order('id', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (lastPunchError) {
+            setEmployeeLastPunchType(null);
+            setOvertimeLoadError(`Não foi possível consultar a última marcação: ${lastPunchError.message}`);
+          } else {
+            setEmployeeLastPunchType(lastPunch?.event_type ?? null);
+            const startsNewDayShift = shouldStartNewDayShift(
+              openSession?.started_at,
+              loadedEmployees[0].shift,
+            ) && lastPunch?.event_type === 'saida';
+            setEmployeeStartsNewShift(startsNewDayShift);
+            setEmployeeSessionConflict(
+              hasOpenSessionAfterExit(lastPunch?.event_type ?? null, Boolean(openSession)) && !startsNewDayShift,
+            );
+          }
         }
       }
 
@@ -1660,7 +1695,7 @@ export default function DashboardPage() {
         return;
       }
 
-      if (employeeStartsNewShift && !window.confirm(
+      if (employeeStartsNewShift && !employeeOpenSessionIsNewDay && !window.confirm(
         'Iniciar uma nova jornada? A jornada anterior continuará incompleta e será enviada para revisão. Não serão criados horários de saída.',
       )) return;
 
@@ -1758,8 +1793,15 @@ export default function DashboardPage() {
       setMessage(
         `${displayEventType(savedPunch.event_type)} registrada às ${localTime(recordedAt)} (horário de Mato Grosso do Sul), com localização GPS (precisão aproximada de ${Math.round(locationSnapshot.accuracy)} m) e enviada para revisão.${savedPunch.starts_new_shift ? ' A jornada anterior permanece incompleta e foi sinalizada para revisão.' : ''}`,
       );
-      if (savedPunch.event_type === 'entrada') setEmployeeOpenSessionId(savedPunch.work_session_id);
-      if (savedPunch.event_type === 'saida') setEmployeeOpenSessionId(null);
+      if (savedPunch.event_type === 'entrada') {
+        setEmployeeOpenSessionId(savedPunch.work_session_id);
+        setEmployeeOpenSessionStartedAt(savedPunch.recorded_at);
+      }
+      if (savedPunch.event_type === 'saida') {
+        setEmployeeOpenSessionId(null);
+        setEmployeeOpenSessionStartedAt(null);
+      }
+      setEmployeeLastPunchType(savedPunch.event_type);
       setEmployeeStartsNewShift(false);
       if (effectiveEmployeePunchEvent === 'saida') {
         setEmployeePunchEvent('entrada');
@@ -2590,7 +2632,10 @@ export default function DashboardPage() {
                               type="radio"
                               name="employeePunchEvent"
                               checked={!employeeStartsNewShift && employeePunchEvent === 'saida_almoco'}
-                              onChange={() => { setEmployeeStartsNewShift(false); setEmployeePunchEvent('saida_almoco'); }}
+                              onChange={() => {
+                                setEmployeeStartsNewShift(false);
+                                setEmployeePunchEvent('saida_almoco');
+                              }}
                             />
                             {' '}Registrar intervalo
                           </label>
@@ -2599,7 +2644,10 @@ export default function DashboardPage() {
                               type="radio"
                               name="employeePunchEvent"
                               checked={!employeeStartsNewShift && employeePunchEvent === 'saida'}
-                              onChange={() => { setEmployeeStartsNewShift(false); setEmployeePunchEvent('saida'); }}
+                              onChange={() => {
+                                setEmployeeStartsNewShift(false);
+                                setEmployeePunchEvent('saida');
+                              }}
                             />
                             {' '}Encerrar jornada
                           </label>
@@ -2611,7 +2659,7 @@ export default function DashboardPage() {
                           <input value="Retorno do intervalo" readOnly />
                         </div>
                       ) : null}
-                      {employeeWorkState === 'working' || employeeWorkState === 'on_break' ? (
+                      {employeeWorkState === 'working' || employeeWorkState === 'on_break' || employeeOpenSessionIsNewDay ? (
                         <div className="field full">
                           <label>
                             <input
@@ -2622,7 +2670,15 @@ export default function DashboardPage() {
                             {' '}Iniciar nova jornada porque faltam marcações anteriores
                           </label>
                           {employeeStartsNewShift ? (
-                            <p>A jornada anterior ficará incompleta para revisão. Não serão criados horários de saída.</p>
+                            <p>
+                              {employeeOpenSessionIsNewDay
+                                ? 'A entrada inicia uma nova jornada nesta data. A jornada anterior ficará pendente de revisão do administrador.'
+                                : 'A jornada anterior ficará incompleta para revisão. Não serão criados horários de saída.'}
+                            </p>
+                          ) : employeeOpenSessionIsNewDay ? (
+                            <p>
+                              A jornada ainda pode continuar após a virada do dia. Registre a saída normalmente; só marque esta opção se for iniciar outra jornada.
+                            </p>
                           ) : null}
                         </div>
                       ) : null}

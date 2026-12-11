@@ -17,7 +17,12 @@ function load(name, deps = {}) {
 }
 const time = load('attendance-time');
 const worked = load('attendance-worked', { './attendance-time': time });
-const { calculateMonthlyOvertime, DEFAULT_WORK_SCHEDULE } = load('attendance-overtime', {
+const {
+  calculateMonthlyOvertime,
+  DEFAULT_WORK_SCHEDULE,
+  isOvernightWorkSchedule,
+  shouldStartNewDayShift,
+} = load('attendance-overtime', {
   './attendance-time': time, './attendance-worked': worked,
 });
 const punch = (type, recordedAt, status = 'confirmed') => ({ type, recordedAt, status });
@@ -35,6 +40,14 @@ test('calculates overnight weekday shift using total work less normal hours', ()
     { date: '2026-11-11', minutes: 482 },
     { date: '2026-11-10', minutes: 544 },
   ]);
+});
+
+test('only starts a new shift across dates when the registered schedule is not overnight', () => {
+  const now = new Date('2026-11-11T15:00:00Z');
+  assert.equal(shouldStartNewDayShift('2026-11-10T20:00:00Z', '07:00-11:30|13:00-17:30', now), true);
+  assert.equal(shouldStartNewDayShift('2026-11-11T10:00:00Z', '07:00-11:30|13:00-17:30', now), false);
+  assert.equal(shouldStartNewDayShift('2026-11-10T20:00:00Z', '22:00-02:00|02:30-06:00', now), false);
+  assert.equal(isOvernightWorkSchedule('22:00-02:00|02:30-06:00'), true);
 });
 
 test('calculates another overnight shift with exact recorded seconds', () => {
