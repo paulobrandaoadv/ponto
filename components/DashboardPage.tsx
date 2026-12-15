@@ -694,7 +694,7 @@ export default function DashboardPage() {
         while (true) {
           const query = supabase
             .from('attendance_records')
-            .select('event_type, recorded_at, status, starts_new_shift')
+            .select('event_type, recorded_at, status, starts_new_shift, work_session_id')
             .eq('company_id', profile.company_id)
             .eq('employee_id', loadedEmployees[0].id);
           const { data: overtimeRecords, error: overtimeError } = await query
@@ -710,6 +710,7 @@ export default function DashboardPage() {
               recordedAt: record.recorded_at,
               status: record.status,
               startsNewShift: record.starts_new_shift,
+              workSessionId: record.work_session_id,
           })));
           if (!overtimeRecords || overtimeRecords.length < pageSize) {
             setMonthlyOvertimePunches(allRecords);
@@ -1026,6 +1027,7 @@ export default function DashboardPage() {
     const records: Array<{
       id: string;
       employee_id: string;
+      work_session_id: string | null;
       event_type: AttendanceEntry['type'];
       recorded_at: string;
       location: string | null;
@@ -1042,7 +1044,7 @@ export default function DashboardPage() {
     while (true) {
       let query = supabase
         .from('attendance_records')
-        .select('id, employee_id, event_type, recorded_at, location, notes, status, latitude, longitude, accuracy, starts_new_shift')
+        .select('id, employee_id, work_session_id, event_type, recorded_at, location, notes, status, latitude, longitude, accuracy, starts_new_shift')
         .eq('company_id', companyId)
         .order('recorded_at', { ascending: true })
         .order('id', { ascending: true });
@@ -1083,6 +1085,7 @@ export default function DashboardPage() {
       const reportPunches = records.map((record) => ({
         id: record.id,
         employeeId: record.employee_id,
+        workSessionId: record.work_session_id,
         type: record.event_type,
         recordedAt: record.recorded_at,
         status: record.status,
@@ -1788,6 +1791,7 @@ export default function DashboardPage() {
           recordedAt: savedPunch.recorded_at,
           status: savedPunch.status,
           startsNewShift: savedPunch.starts_new_shift,
+          workSessionId: savedPunch.work_session_id,
         },
       ]);
       setMessage(

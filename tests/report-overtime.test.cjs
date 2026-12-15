@@ -111,6 +111,45 @@ test('timesheet places overnight exits on the entry date even beyond the report 
   assert.equal(buildReportTimesheet(employees, punches, '2026-11-11', '2026-11-11').rows.length, 0);
 });
 
+test('timesheet keeps an overnight shift on its entry date and lists a separate next-day shift', () => {
+  const employees = [employee('night', 'diarista')];
+  const punches = [
+    ...shift('night', [
+      '2026-11-27T11:00:00Z',
+      '2026-11-27T15:30:00Z',
+      '2026-11-27T17:00:00Z',
+      '2026-11-28T04:50:00Z',
+    ], 'pending'),
+    { employeeId: 'night', type: 'entrada', recordedAt: '2026-11-28T17:00:00Z', status: 'pending' },
+    { employeeId: 'night', type: 'saida', recordedAt: '2026-11-28T21:35:00Z', status: 'pending' },
+  ];
+  const result = buildReportTimesheet(employees, punches, '2026-11-27', '2026-11-28');
+
+  assert.deepEqual(plain(result.rows.map((row) => [row.date, row.workedMinutes])), [
+    ['2026-11-27', 980],
+    ['2026-11-28', 275],
+  ]);
+  assert.equal(time.attendanceDate(new Date(result.rows[0].exit.recordedAt)), '2026-11-28');
+  assert.equal(summarizeTimesheetHours(result)[0].workedMinutes, 1255);
+});
+
+test('timesheet starts a separate persisted session even if the previous session is incomplete', () => {
+  const employees = [employee('night', 'diarista')];
+  const punches = [
+    { employeeId: 'night', workSessionId: 'previous', type: 'entrada', recordedAt: '2026-11-27T11:00:00Z', status: 'pending' },
+    { employeeId: 'night', workSessionId: 'previous', type: 'saida_almoco', recordedAt: '2026-11-27T15:30:00Z', status: 'pending' },
+    { employeeId: 'night', workSessionId: 'next', type: 'entrada', recordedAt: '2026-11-28T17:00:00Z', status: 'pending' },
+    { employeeId: 'night', workSessionId: 'next', type: 'saida', recordedAt: '2026-11-28T21:35:00Z', status: 'pending' },
+  ];
+  const result = buildReportTimesheet(employees, punches, '2026-11-27', '2026-11-28');
+
+  assert.deepEqual(plain(result.rows.map((row) => [row.date, row.workedMinutes])), [
+    ['2026-11-27', null],
+    ['2026-11-28', 275],
+  ]);
+  assert.equal(result.anomalies.length, 0);
+});
+
 test('timesheet preserves multiple breaks, open shifts and flags inconsistent punches', () => {
   const punches = [
     { employeeId: 'a', type: 'entrada', recordedAt: '2026-11-10T11:00:00Z', status: 'confirmed' },

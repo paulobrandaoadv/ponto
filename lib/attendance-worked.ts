@@ -101,7 +101,11 @@ export function collectWorkShifts(punches: WorkSessionPunch[], now = new Date())
       anomalies.push(punch);
       continue;
     }
-    if (punch.type === 'entrada' && punch.startsNewShift && current.length) {
+    const hasSessionBoundary = (punch.status === 'confirmed' || punch.status === 'pending') &&
+      Boolean(punch.workSessionId) &&
+      current.some((activePunch) => activePunch.workSessionId &&
+        activePunch.workSessionId !== punch.workSessionId);
+    if (punch.type === 'entrada' && (punch.startsNewShift || hasSessionBoundary) && current.length) {
       incompleteShifts.push(current);
       incomplete += 1;
       current = [];
