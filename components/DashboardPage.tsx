@@ -8,6 +8,7 @@ import NetworkStatusBanner from '@/components/NetworkStatusBanner';
 import PasswordInput from '@/components/PasswordInput';
 import EmployeeReceipts from '@/components/EmployeeReceipts';
 import EmployeeHourlyEstimate from '@/components/EmployeeHourlyEstimate';
+import HourSettlements from '@/components/HourSettlements';
 import {
   calculateMonthlyOvertime,
   DEFAULT_WORK_SCHEDULE,
@@ -3802,6 +3803,14 @@ export default function DashboardPage() {
                           confira a modalidade do funcionário antes de usar este demonstrativo.
                         </p>
                       ) : null}
+                      <HourSettlements
+                        key={`${paymentReportEmployee.id}:${reportFrom}:${reportTo}`}
+                        companyId={companyId}
+                        employeeId={paymentReportEmployee.id}
+                        employeeName={paymentReportEmployee.name}
+                        from={reportFrom}
+                        to={reportTo}
+                      />
                       <div className="employee-payment-controls">
                         <div className="field">
                           <label htmlFor="reportHourlyRate">Valor da hora (R$)</label>
@@ -3910,7 +3919,8 @@ export default function DashboardPage() {
                               : 'Para mensalista, o valor é calculado somente sobre as horas extras apuradas no período.'}
                             {' '}Marcações pendentes estão incluídas; rejeitadas e jornadas incompletas não entram no total.
                             {' '}Horas dependentes de marcações pendentes: {formatOvertimeMinutes(paymentReportTotals.pendingMinutes)}.
-                            Este demonstrativo aplica apenas o valor-hora informado; não calcula adicionais, DSR ou encargos de folha.
+                            Este demonstrativo usa as horas históricas, inclusive as já acertadas, e não representa o saldo pendente.
+                            Aplica apenas o valor-hora informado; não calcula adicionais, DSR ou encargos de folha.
                           </p>
                           <h3>3. Vales e pagamentos registrados no período</h3>
                           {reportReceipts.length ? (

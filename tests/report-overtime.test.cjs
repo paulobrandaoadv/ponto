@@ -23,6 +23,9 @@ const { calculateReportOvertime } = load('report-overtime', {
   './attendance-time': time, './attendance-worked': worked, './attendance-overtime': overtime,
 });
 const { calculatePaymentCents } = load('report-payment');
+const { buildSettlementSnapshot, settlementBalance } = load('hour-settlements', {
+  './attendance-time': time, './attendance-worked': worked, './attendance-overtime': overtime,
+});
 const { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, formatTimesheetPdfTitle, groupTimesheetsByEmployee, summarizeTimesheetHours } = load('report-timesheet', {
   './attendance-time': time, './attendance-worked': worked,
 });
@@ -34,6 +37,45 @@ const shift = (employeeId, timestamps, status = 'confirmed') =>
     employeeId, type, recordedAt: timestamps[i], status: i === 3 ? status : 'confirmed',
   }));
 const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test('settled hours preserve history and calculate balances for smaller periods and overnight shifts', () => {
+  const worker = employee('daily', 'diarista');
+  const punches = [
+    ...shift('daily', ['2026-11-10T11:00:00Z', '2026-11-10T15:00:00Z', '2026-11-10T16:00:00Z', '2026-11-11T05:00:00Z'], 'pending'),
+    ...shift('daily', ['2026-11-11T14:00:00Z', '2026-11-11T16:00:00Z', '2026-11-11T17:00:00Z', '2026-11-11T20:00:00Z']),
+  ].map((punch, i) => ({ ...punch, id: `punch-${i}` }));
+  const snapshot = buildSettlementSnapshot(worker, punches, '2026-11-10', '2026-11-11');
+  const settlement = {
+    id: 'settlement', employee_id: worker.id, period_start: '2026-11-10', period_end: '2026-11-11',
+    snapshot: plain(snapshot), total_minutes: 1320, cancelled_at: null,
+  };
+  const firstDay = settlementBalance(worker, punches, [settlement], '2026-11-10', '2026-11-10');
+  assert.equal(firstDay.total, 1020);
+  assert.equal(firstDay.settled, 1020);
+  assert.equal(firstDay.pending, 0);
+  const reordered = Object.fromEntries(Object.entries(settlement.snapshot).reverse());
+  assert.equal(settlementBalance(worker, punches, [{ ...settlement, snapshot: reordered }], '2026-11-10', '2026-11-10').pending, 0);
+  const nextDay = settlementBalance(worker, punches, [settlement], '2026-11-11', '2026-11-11');
+  assert.equal(nextDay.total, 300);
+  assert.equal(nextDay.pending, 0);
+  const cancelled = settlementBalance(worker, punches, [{ ...settlement, cancelled_at: '2026-12-01' }], '2026-11-10', '2026-11-10');
+  assert.equal(cancelled.pending, 1020);
+  assert.equal(calculateReportOvertime([worker], punches, '2026-11-10', '2026-11-10')[0].totalMinutes, 1020);
+});
+
+test('changed punches or schedules require review rather than silently zeroing a balance', () => {
+  const worker = employee('monthly', 'mensalista');
+  const punches = shift('monthly', ['2026-11-10T11:00:00Z', '2026-11-10T15:00:00Z', '2026-11-10T16:00:00Z', '2026-11-10T22:00:00Z'], 'pending')
+    .map((punch, i) => ({ ...punch, id: `punch-${i}` }));
+  const snapshot = buildSettlementSnapshot(worker, punches, '2026-11-10', '2026-11-10');
+  assert.equal(snapshot.shifts[0].minutes, 60);
+  const settlement = { id: 'settlement', employee_id: worker.id, period_start: '2026-11-10', period_end: '2026-11-10', snapshot: plain(snapshot), cancelled_at: null };
+  const changed = punches.map((punch, i) => i === 3 ? { ...punch, status: 'confirmed' } : punch);
+  assert.equal(settlementBalance(worker, changed, [settlement], '2026-11-10', '2026-11-10').pending, null);
+  const added = [...punches, { id: 'extra', type: 'entrada', recordedAt: '2026-11-10T23:00:00Z', status: 'pending' }];
+  assert.equal(settlementBalance(worker, added, [settlement], '2026-11-10', '2026-11-10').pending, null);
+  assert.equal(settlementBalance({ ...worker, shift: '08:00-11:30|13:00-17:30' }, punches, [settlement], '2026-11-10', '2026-11-10').pending, null);
+});
 
 test('payment report uses worked hours for daily workers and overtime for monthly workers', () => {
   const employees = [employee('daily', 'diarista'), employee('monthly', 'mensalista')];
