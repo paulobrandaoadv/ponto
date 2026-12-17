@@ -13,6 +13,8 @@ type Props = {
   employees: Array<{ id: string; name: string; cpf: string }>;
 };
 
+type HistoryFilters = { employeeId: string; from: string; to: string };
+
 export default function EmployeeReceipts({ companyId, employees }: Props) {
   const [employeeId, setEmployeeId] = useState('');
   const [type, setType] = useState<'advance' | 'payment'>('advance');
@@ -37,6 +39,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
   const requestId = useRef<string | null>(null);
   const inFlight = useRef(false);
   const historyRequest = useRef(0);
+  const appliedFilters = useRef<HistoryFilters | null>(null);
   const receiptHeadingRef = useRef<HTMLHeadingElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
 
@@ -52,13 +55,14 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
     feedbackRef.current?.focus({ preventScroll: true });
   }, [feedbackRequest]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (filters: HistoryFilters) => {
     const request = ++historyRequest.current;
     setHistoryLoaded(false);
-    if (from && to && from > to) throw new Error('A data inicial deve ser anterior ou igual à final.');
-    const data = await fetchEmployeeReceipts(companyId, { employeeId: filterEmployee, from, to });
+    if (filters.from && filters.to && filters.from > filters.to) throw new Error('A data inicial deve ser anterior ou igual à final.');
+    const data = await fetchEmployeeReceipts(companyId, filters);
     if (request !== historyRequest.current) return;
     setReceipts(data);
+    appliedFilters.current = filters;
     setHistoryLoaded(true);
     setKnownEmployees((known) => {
       const names = new Map(known.map((item) => [item.id, item.name]));
@@ -66,17 +70,19 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
       return Array.from(names, ([id, name]) => ({ id, name }));
     });
     setSelected((current) => current ? data.find((item) => item.id === current.id) || null : null);
-  }, [companyId, filterEmployee, from, to]);
+  }, [companyId]);
 
   useEffect(() => {
     if (!companyId) return;
     let active = true;
     const request = ++historyRequest.current;
+    appliedFilters.current = null;
+    setReceipts([]);
+    setSelected(null);
+    setKnownEmployees([]);
     setHistoryLoaded(false);
     fetchEmployeeReceipts(companyId, {}).then((data) => {
       if (active && request === historyRequest.current) {
-        setReceipts(data);
-        setHistoryLoaded(true);
         const names = new Map(data.map((item) => [item.employee_id, item.employee_name]));
         setKnownEmployees(Array.from(names, ([id, name]) => ({ id, name })));
       }
@@ -113,11 +119,13 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
       requestId.current = null;
       setAmount('');
       setNotes('');
-      try {
-        await load();
-      } catch (failure) {
-        setReceipts([]);
-        setError(`O recibo foi registrado, mas o histórico não foi atualizado: ${failure instanceof Error ? failure.message : 'erro de conexão'}. Consulte o histórico novamente.`);
+      if (appliedFilters.current) {
+        try {
+          await load(appliedFilters.current);
+        } catch (failure) {
+          setReceipts([]);
+          setError(`O recibo foi registrado, mas o histórico não foi atualizado: ${failure instanceof Error ? failure.message : 'erro de conexão'}. Consulte o histórico novamente.`);
+        }
       }
       setSelected(data as EmployeeReceipt);
       setReason('');
@@ -149,7 +157,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
       if (cancelError) throw new Error(cancelError.message);
       setReason('');
       setMessage('Recibo cancelado; o histórico foi preservado.');
-      await load();
+      if (appliedFilters.current) await load(appliedFilters.current);
     } catch (failure) {
       setReceipts([]);
       setError(`${failure instanceof Error ? failure.message : 'Erro ao cancelar recibo.'} Consulte o histórico antes de tentar novamente.`);
@@ -235,7 +243,8 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
       <h2>Histórico de recibos</h2>
       <form className="receipt-history-filters" onSubmit={async (event) => {
         event.preventDefault(); setError(''); setBusy(true);
-        try { await load(); } catch (failure) {
+        appliedFilters.current = null;
+        try { await load({ employeeId: filterEmployee, from, to }); } catch (failure) {
           setReceipts([]); setSelected(null);
           setError(failure instanceof Error ? failure.message : 'Erro ao consultar recibos.');
         } finally { setBusy(false); }
@@ -260,7 +269,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
           <p className="subtle">Totais dos recibos ativos exibidos; recibos cancelados não são somados.</p>
         </> : <p role="alert" className="employee-overtime-error">Não foi possível calcular os totais: o valor excede o limite permitido.</p>}
       </div> : null}
-      <div className="table-wrap">
+      {historyLoaded ? <div className="table-wrap">
         <table><thead><tr><th>Data</th><th>Funcionário</th><th>Tipo</th><th>Valor</th><th>Situação</th><th>Ação</th></tr></thead>
           <tbody>{receipts.map((item) => <tr key={item.id}>
             <td>{receiptDate(item.receipt_date)}</td><td>{item.employee_name}</td>
@@ -275,7 +284,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
           </tr>)}
           {!receipts.length ? <tr><td colSpan={6} className="empty">Nenhum recibo encontrado.</td></tr> : null}</tbody>
         </table>
-      </div>
+      </div> : null}
       {selected ? <section className="receipt-selection">
         <h3 ref={receiptHeadingRef} tabIndex={-1}>Recibo selecionado</h3>
         {showReceiptFeedback ? <>

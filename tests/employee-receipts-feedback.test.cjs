@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function setup({ saveError = null, historyError = false, history = [] } = {}) {
+function setup({ saveError = null, historyError = false, historyErrorAfter = 1, history = [] } = {}) {
   const slots = [];
   let index = 0;
   let effects = [];
@@ -48,7 +48,7 @@ function setup({ saveError = null, historyError = false, history = [] } = {}) {
     '@/lib/employee-receipts': {
       fetchEmployeeReceipts: async (_companyId, filters) => {
         fetchCount++;
-        if (historyError && fetchCount > 1) throw new Error('histórico indisponível');
+        if (historyError && fetchCount > historyErrorAfter) throw new Error('histórico indisponível');
         return history.filter((item) =>
           (!filters.employeeId || item.employee_id === filters.employeeId)
           && (!filters.from || item.receipt_date >= filters.from)
@@ -128,8 +128,24 @@ function setup({ saveError = null, historyError = false, history = [] } = {}) {
     });
     return text.join(' ');
   }
-  return { render, find, submit, filter, summary, scrolled, focused };
+  return { render, find, submit, filter, summary, scrolled, focused, fetchCount: () => fetchCount };
 }
+
+test('history remains hidden until filtering, including after creating a receipt', async () => {
+  const app = setup({ history: [{ id: '1', employee_id: 'employee', employee_name: 'Ana',
+    receipt_type: 'advance', amount_cents: 15000, receipt_date: '2026-12-09', cancelled_at: null }] });
+  await Promise.resolve();
+  app.render();
+  assert.throws(() => app.find((node) => node.props.className === 'table-wrap'), /Expected element/);
+  assert.throws(() => app.summary(), /Expected element/);
+  await app.submit();
+  assert.equal(app.fetchCount(), 1);
+  assert.throws(() => app.find((node) => node.props.className === 'table-wrap'), /Expected element/);
+  app.find((node) => node.type === 'article' && node.props.className === 'receipt-print');
+  await app.filter('', '', '');
+  app.find((node) => node.props.className === 'table-wrap');
+  assert.match(app.summary(), /vale:\s*R\$\s*150,00/);
+});
 
 test('after saving, opens the receipt and shows a success message at the focused preview', async () => {
   const app = setup();
@@ -143,7 +159,8 @@ test('after saving, opens the receipt and shows a success message at the focused
 });
 
 test('a history refresh failure remains visible beside the successfully saved receipt', async () => {
-  const app = setup({ historyError: true });
+  const app = setup({ historyError: true, historyErrorAfter: 2 });
+  await app.filter('', '', '');
   await app.submit();
   assert.match(app.find((node) => node.props.role === 'alert').props.children, /recibo foi registrado.*histórico não foi atualizado/);
   assert.deepEqual(app.scrolled, ['h3']);
@@ -155,6 +172,19 @@ test('a failed save shows and focuses the error without opening a receipt', asyn
   assert.match(app.find((node) => node.props.role === 'alert').props.children, /erro de conexão.*confira o histórico/);
   assert.deepEqual(app.scrolled, ['div']);
   assert.deepEqual(app.focused, ['div']);
+});
+
+test('refreshing after a receipt is saved keeps the last applied filters', async () => {
+  const history = [
+    { id: '1', employee_id: 'employee', employee_name: 'Ana', receipt_type: 'advance', amount_cents: 15000, receipt_date: '2026-12-02', cancelled_at: null },
+    { id: '2', employee_id: 'employee', employee_name: 'Ana', receipt_type: 'advance', amount_cents: 30000, receipt_date: '2026-11-02', cancelled_at: null },
+  ];
+  const app = setup({ history });
+  await app.filter('employee', '2026-12-01', '2026-12-31');
+  app.find((node) => node.props.id === 'receipt-filter-from').props.onChange({ target: { value: '2026-11-01' } });
+  app.render();
+  await app.submit();
+  assert.match(app.summary(), /vale:\s*R\$\s*150,00/);
 });
 
 test('history totals follow the applied period and employee filters and exclude cancelled receipts', async () => {
