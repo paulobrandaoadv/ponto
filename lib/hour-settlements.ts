@@ -102,3 +102,20 @@ export function settlementBalance(
   if (divergent.length || settled > total) return { total, settled: null, pending: null, divergent };
   return { total, settled, pending: total - settled, divergent };
 }
+
+export function pendingSettlementPunches(
+  employee: SettlementEmployee,
+  punches: SettlementPunch[],
+  settlements: HourSettlement[],
+): SettlementPunch[] {
+  const balance = settlementBalance(employee, punches, settlements, '0001-01-01', '9999-12-31');
+  if (balance.pending === null) {
+    throw new Error('Há acertos que precisam de revisão. Solicite a revisão ao administrador.');
+  }
+  const settledEntries = new Set(settlements.filter((item) => !item.cancelled_at)
+    .flatMap((item) => item.snapshot.shifts.map((shift) => shift.entryId)));
+  const pendingPunches = new Set(collectWorkShifts(punches).shifts
+    .filter((shift) => shift[0].id && !settledEntries.has(shift[0].id))
+    .flatMap((shift) => shift.map((punch) => punch.id)));
+  return punches.filter((punch) => pendingPunches.has(punch.id));
+}

@@ -39,6 +39,13 @@ import { fetchEmployeeReceipts, receiptDate, receiptMoney, type EmployeeReceipt 
 import { hasOpenSessionAfterExit } from '@/lib/face-attendance';
 import { requestAttendanceLocation, type LocationSnapshot } from '@/lib/attendance-location';
 import { confirmAttendanceRecords, filterAttendanceForReview, selectedAttendanceRecords } from '@/lib/bulk-attendance-review';
+import { pendingSettlementPunches, type HourSettlement, type SettlementPunch } from '@/lib/hour-settlements';
+
+type EmployeePendingHoursData = {
+  employee: { id: string; modalidade: 'diarista' | 'mensalista'; shift: string | null; saturdayUntilNoon: boolean | null };
+  punches: SettlementPunch[];
+  settlements: HourSettlement[];
+};
 
 type Employee = {
   id: string;
@@ -257,6 +264,9 @@ export default function DashboardPage() {
   const [attendance, setAttendance] = useState<AttendanceEntry[]>([]);
   const [monthlyOvertimePunches, setMonthlyOvertimePunches] = useState<OvertimePunch[]>([]);
   const [overtimeLoadError, setOvertimeLoadError] = useState('');
+  const [employeeHoursData, setEmployeeHoursData] = useState<EmployeePendingHoursData | null>(null);
+  const [employeeHoursError, setEmployeeHoursError] = useState('');
+  const [employeeHoursVersion, setEmployeeHoursVersion] = useState(0);
   const [employeeSessionConflict, setEmployeeSessionConflict] = useState(false);
   const [workedFrom, setWorkedFrom] = useState('');
   const [workedTo, setWorkedTo] = useState('');
@@ -358,6 +368,48 @@ export default function DashboardPage() {
   const isManager = userRole === 'admin' || userRole === 'gestor';
   const isAdmin = userRole === 'admin';
   const isEmployee = userRole === 'funcionario';
+  const employeeId = isEmployee ? employees[0]?.id : undefined;
+  useEffect(() => {
+    if (!employeeId || !supabase) return;
+    const client = supabase;
+    let active = true;
+    let inFlight = false;
+    setEmployeeHoursData(null);
+    setEmployeeHoursError('');
+    const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const { data, error } = await client.rpc('employee_pending_hours_data');
+        if (error) throw new Error(error.message);
+        const result = data as EmployeePendingHoursData | null;
+        if (!result || result.employee?.id !== employeeId ||
+          !Array.isArray(result.punches) || !Array.isArray(result.settlements)) {
+          throw new Error('Os dados recebidos são inválidos.');
+        }
+        if (active) {
+          setEmployeeHoursData(result);
+          setEmployeeHoursError('');
+        }
+      } catch (failure) {
+        if (active) {
+          setEmployeeHoursData(null);
+          setEmployeeHoursError(`Não foi possível consultar as horas pendentes: ${failure instanceof Error ? failure.message : 'erro de conexão'}`);
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    void refresh();
+    const interval = window.setInterval(() => void refresh(), 30000);
+    const onFocus = () => void refresh();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [employeeId, employeeHoursVersion]);
   const paymentReportEmployee = isAdmin && reportLoaded
     ? employees.find((employee) => employee.id === reportEmployeeId) || null
     : null;
@@ -428,30 +480,42 @@ export default function DashboardPage() {
   useEffect(() => {
     if (isAdmin && activeView === 'administrators') void loadAdministrators();
   }, [activeView, isAdmin, loadAdministrators]);
-  const employeeOvertimeSchedule = useMemo(
-    () => parseWorkSchedule(employees[0]?.shift),
-    [employees],
-  );
+  const pendingHours = useMemo(() => {
+    if (!employeeHoursData) return { punches: null, error: '' };
+    try {
+      const employee = employeeHoursData.employee;
+      return {
+        punches: pendingSettlementPunches({
+          ...employee, shift: normalizeShift(employee.shift),
+          saturdayUntilNoon: Boolean(employee.saturdayUntilNoon),
+        }, employeeHoursData.punches, employeeHoursData.settlements),
+        error: '',
+      };
+    } catch (failure) {
+      return { punches: null, error: failure instanceof Error ? failure.message : 'Não foi possível calcular as horas pendentes.' };
+    }
+  }, [employeeHoursData]);
   const overtimeCalculation = useMemo(() => {
     try {
       return { result: calculateMonthlyOvertime(
-        monthlyOvertimePunches,
-        employeeOvertimeSchedule,
-        employees[0]?.saturdayUntilNoon || false,
+        pendingHours.punches || [],
+        parseWorkSchedule(normalizeShift(employeeHoursData?.employee.shift ?? null)),
+        Boolean(employeeHoursData?.employee.saturdayUntilNoon),
         selectedOvertimeMonth,
       ), error: '' };
     } catch (error) {
       return { result: null, error: error instanceof Error ? error.message : 'Não foi possível calcular as horas extras.' };
     }
-  }, [monthlyOvertimePunches, employeeOvertimeSchedule, employees, selectedOvertimeMonth]);
+  }, [pendingHours.punches, employeeHoursData, selectedOvertimeMonth]);
   const monthlyOvertime = overtimeCalculation.result;
   const totalMonthlyOvertimeMinutes =
     monthlyOvertime ? monthlyOvertime.confirmedMinutes + monthlyOvertime.pendingMinutes : 0;
-  const isDailyWorker = employees[0]?.modalidade === 'diarista';
+  const isDailyWorker = (employeeHoursData?.employee.modalidade || employees[0]?.modalidade) === 'diarista';
   const workedHours = useMemo(() => calculateWorkedHours(monthlyOvertimePunches), [monthlyOvertimePunches]);
+  const pendingWorkedHours = useMemo(() => calculateWorkedHours(pendingHours.punches || []), [pendingHours.punches]);
   const displayedWorkedHours = useMemo(() => workedPeriod
-    ? filterWorkedDays(workedHours.days, workedPeriod.from, workedPeriod.to)
-    : workedHours, [workedHours, workedPeriod]);
+    ? filterWorkedDays(pendingWorkedHours.days, workedPeriod.from, workedPeriod.to)
+    : pendingWorkedHours, [pendingWorkedHours, workedPeriod]);
   const scheduleDefaults = parseWorkSchedule(editingEmployee?.shift) || DEFAULT_WORK_SCHEDULE;
   const employeeShift = employees[0]?.shift;
   const nextEmployeeEvent = workedHours.nextEvent;
@@ -1795,6 +1859,7 @@ export default function DashboardPage() {
           workSessionId: savedPunch.work_session_id,
         },
       ]);
+      setEmployeeHoursVersion((version) => version + 1);
       setMessage(
         `${displayEventType(savedPunch.event_type)} registrada às ${localTime(recordedAt)} (horário de Mato Grosso do Sul), com localização GPS (precisão aproximada de ${Math.round(locationSnapshot.accuracy)} m) e enviada para revisão.${savedPunch.starts_new_shift ? ' A jornada anterior permanece incompleta e foi sinalizada para revisão.' : ''}`,
       );
@@ -2382,19 +2447,22 @@ export default function DashboardPage() {
         {isEmployee ? (
           <div className="panel employee-overtime-panel">
             <div className="employee-overtime-heading">
-              <h3>{isDailyWorker ? 'Total de horas trabalhadas' : 'Total de horas extras'}</h3>
+              <h3>{isDailyWorker ? 'Horas trabalhadas pendentes' : 'Horas extras pendentes'}</h3>
               <span>
                 {isDailyWorker ? workedPeriod
                   ? `${workedPeriod.from.split('-').reverse().join('/')} a ${workedPeriod.to.split('-').reverse().join('/')}`
-                  : 'Todo o histórico' : new Intl.DateTimeFormat('pt-BR', {
+                  : 'Todas as datas' : new Intl.DateTimeFormat('pt-BR', {
                     month: 'long',
                     year: 'numeric',
                     timeZone: ATTENDANCE_TIME_ZONE,
                   }).format(new Date(`${selectedOvertimeMonth}-01T12:00:00Z`))}
               </span>
             </div>
-            {overtimeLoadError || (!isDailyWorker && overtimeCalculation.error) ? (
-              <p role="alert" className="employee-overtime-error">{overtimeLoadError || overtimeCalculation.error}</p>
+            {overtimeLoadError || employeeHoursError || pendingHours.error || (!loading && !employeeId) || (!isDailyWorker && overtimeCalculation.error) ? (
+              <p role="alert" className="employee-overtime-error">{overtimeLoadError || employeeHoursError || pendingHours.error ||
+                (!loading && !employeeId ? 'Não foi possível identificar seu cadastro de funcionário.' : overtimeCalculation.error)}</p>
+            ) : !employeeHoursData ? (
+              <p>Consultando horas pendentes...</p>
             ) : (
               <>
                 <strong className="employee-overtime-total">
@@ -2420,8 +2488,7 @@ export default function DashboardPage() {
                       />
                     </div>
                     <p className="subtle">
-                      O mês atual é separado automaticamente. Selecione um mês anterior para consultar o histórico.
-                      As marcações são preservadas; meses anteriores podem ser recalculados quando uma marcação é revisada.
+                      Selecione um mês para consultar as horas ainda pendentes. As marcações são preservadas.
                     </p>
                   </div>
                 ) : null}
@@ -2456,7 +2523,7 @@ export default function DashboardPage() {
                         setWorkedTo('');
                         setWorkedPeriod(null);
                         setWorkedPeriodError('');
-                      }}>Mostrar todo o histórico</button>
+                      }}>Mostrar todas as horas pendentes</button>
                     </div>
                     <p className="subtle">A consulta não apaga horas nem registra pagamento ou fechamento.</p>
                   </form>
@@ -2470,7 +2537,7 @@ export default function DashboardPage() {
                 ) : null}
                 {!loading && (isDailyWorker ? displayedWorkedHours.days : monthlyOvertime?.days || []).length > 0 ? (
                   <div className="employee-overtime-days">
-                    <h4>{isDailyWorker ? 'Horas por data trabalhada' : 'Horas extras por data trabalhada'}</h4>
+                    <h4>{isDailyWorker ? 'Horas pendentes por data trabalhada' : 'Horas extras pendentes por data trabalhada'}</h4>
                     <ul>
                       {(isDailyWorker ? displayedWorkedHours.days : monthlyOvertime?.days || []).map((day) => (
                         <li key={day.date}>

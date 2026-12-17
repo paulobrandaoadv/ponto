@@ -23,7 +23,7 @@ const { calculateReportOvertime } = load('report-overtime', {
   './attendance-time': time, './attendance-worked': worked, './attendance-overtime': overtime,
 });
 const { calculatePaymentCents } = load('report-payment');
-const { buildSettlementSnapshot, settlementBalance } = load('hour-settlements', {
+const { buildSettlementSnapshot, settlementBalance, pendingSettlementPunches } = load('hour-settlements', {
   './attendance-time': time, './attendance-worked': worked, './attendance-overtime': overtime,
 });
 const { buildReportTimesheet, buildTimesheetExportRows, formatReportTimesheetPunch, formatTimesheetPdfTitle, groupTimesheetsByEmployee, summarizeTimesheetHours } = load('report-timesheet', {
@@ -75,6 +75,39 @@ test('changed punches or schedules require review rather than silently zeroing a
   const added = [...punches, { id: 'extra', type: 'entrada', recordedAt: '2026-11-10T23:00:00Z', status: 'pending' }];
   assert.equal(settlementBalance(worker, added, [settlement], '2026-11-10', '2026-11-10').pending, null);
   assert.equal(settlementBalance({ ...worker, shift: '08:00-11:30|13:00-17:30' }, punches, [settlement], '2026-11-10', '2026-11-10').pending, null);
+});
+
+test('employee pending hours exclude settled overnight shifts and restore cancelled ones', () => {
+  const worker = employee('daily', 'diarista');
+  const punches = [
+    ...shift('daily', ['2026-11-10T23:00:00Z', '2026-11-11T01:00:00Z', '2026-11-11T02:00:00Z', '2026-11-11T06:00:00Z']),
+    ...shift('daily', ['2026-11-11T14:00:00Z', '2026-11-11T16:00:00Z', '2026-11-11T17:00:00Z', '2026-11-11T20:00:00Z']),
+  ].map((punch, i) => ({ ...punch, id: `punch-${i}` }));
+  const settlement = {
+    id: 'settlement', employee_id: worker.id, period_start: '2026-11-10', period_end: '2026-11-10',
+    snapshot: plain(buildSettlementSnapshot(worker, punches, '2026-11-10', '2026-11-10')), cancelled_at: null,
+  };
+  const pending = pendingSettlementPunches(worker, punches, [settlement]);
+  assert.equal(worked.calculateWorkedHours(pending).totalMinutes, 300);
+  assert.equal(worked.calculateWorkedHours(pendingSettlementPunches(worker, punches, [{ ...settlement, cancelled_at: '2026-12-01' }])).totalMinutes, 660);
+  const changed = punches.map((punch, i) => i === 3 ? { ...punch, status: 'pending' } : punch);
+  assert.throws(() => pendingSettlementPunches(worker, changed, [settlement]), /precisam de revisão/);
+});
+
+test('employee pending overtime excludes settled shifts and retains unacquitted overtime', () => {
+  const worker = employee('monthly', 'mensalista');
+  const punches = [
+    ...shift('monthly', ['2026-11-10T11:00:00Z', '2026-11-10T15:00:00Z', '2026-11-10T16:00:00Z', '2026-11-10T22:00:00Z']),
+    ...shift('monthly', ['2026-11-11T11:00:00Z', '2026-11-11T15:00:00Z', '2026-11-11T16:00:00Z', '2026-11-11T22:00:00Z']),
+  ].map((punch, i) => ({ ...punch, id: `punch-${i}` }));
+  const settlement = {
+    id: 'settlement', employee_id: worker.id, period_start: '2026-11-10', period_end: '2026-11-10',
+    snapshot: plain(buildSettlementSnapshot(worker, punches, '2026-11-10', '2026-11-10')), cancelled_at: null,
+  };
+  const result = overtime.calculateMonthlyOvertime(pendingSettlementPunches(worker, punches, [settlement]),
+    overtime.parseWorkSchedule(worker.shift), false, '2026-11');
+  assert.equal(result.confirmedMinutes + result.pendingMinutes, 60);
+  assert.deepEqual(plain(result.days), [{ date: '2026-11-11', minutes: 60 }]);
 });
 
 test('payment report uses worked hours for daily workers and overtime for monthly workers', () => {
