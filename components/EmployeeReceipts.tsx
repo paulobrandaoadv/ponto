@@ -233,7 +233,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
       </form>
 
       <h2>Histórico de recibos</h2>
-      <form onSubmit={async (event) => {
+      <form className="receipt-history-filters" onSubmit={async (event) => {
         event.preventDefault(); setError(''); setBusy(true);
         try { await load(); } catch (failure) {
           setReceipts([]); setSelected(null);
