@@ -906,11 +906,74 @@ th {
   letter-spacing: 0.04em;
 }
 
-@media (min-width: 981px) {
-  .employees-table-wrap {
-    overflow-x: visible;
-  }
+.employees-table-wrap {
+  overflow: visible;
+}
 
+.employees-table-wrap table {
+  min-width: 0;
+  table-layout: fixed;
+}
+
+.employees-table-wrap th,
+.employees-table-wrap td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.employees-table-wrap th:nth-child(1) { width: 25%; }
+.employees-table-wrap th:nth-child(2) { width: 20%; }
+.employees-table-wrap th:nth-child(3) { width: 24%; }
+.employees-table-wrap th:nth-child(5) { width: 88px; }
+
+.employees-table-wrap td > span {
+  display: block;
+}
+
+.employee-action-menu {
+  position: relative;
+}
+
+.employee-action-menu[open] {
+  z-index: 20;
+}
+
+.employee-action-menu summary {
+  display: inline-block;
+  padding: 0.45rem 0.6rem;
+  font-size: inherit;
+  white-space: nowrap;
+  list-style: none;
+}
+
+.employee-action-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.employee-action-menu summary::after {
+  content: " \25BE";
+}
+
+.employee-action-menu .employee-actions {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  width: min(320px, calc(100vw - 64px));
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.employees-table-wrap .employee-actions .btn.compact {
+  min-height: 36px;
+  padding: 0.45rem 0.65rem;
+  font-size: inherit;
+}
+
+@media (min-width: 981px) {
   .employees-table-wrap th,
   .employees-table-wrap td {
     padding: 10px 6px;
@@ -1008,6 +1071,50 @@ th {
 
   .nav-link {
     min-height: 48px;
+  }
+
+  .employees-table-wrap table,
+  .employees-table-wrap tbody,
+  .employees-table-wrap tr,
+  .employees-table-wrap td {
+    display: block;
+    width: 100%;
+  }
+
+  .employees-table-wrap thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .employees-table-wrap tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .employees-table-wrap td {
+    display: grid;
+    grid-template-columns: minmax(100px, 35%) minmax(0, 1fr);
+    gap: 2px 10px;
+    padding: 4px 0;
+    border: 0;
+  }
+
+  .employees-table-wrap td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 600;
+    grid-row: 1 / span 2;
+  }
+
+  .employees-table-wrap td.empty {
+    display: block;
+  }
+
+  .employees-table-wrap td.empty::before {
+    content: none;
   }
 }
 

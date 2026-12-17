@@ -3081,34 +3081,37 @@ export default function DashboardPage() {
                 <table>
                   <thead>
                     <tr>
-                      <th>Código</th>
-                      <th>Nome</th>
-                      <th>Dept.</th>
-                      <th>CPF</th>
+                      <th>Funcionário</th>
+                      <th>Dept. / CPF</th>
                       <th>Jornada</th>
-                      <th>Situação</th>
-                      <th>Conta de acesso</th>
+                      <th>Situação / Conta</th>
                       <th>Ações</th>
                     </tr>
                   </thead>
                   <tbody>
                     {employees.map((employee) => (
                       <tr key={employee.id}>
-                        <td>{employee.registrationCode}</td>
-                        <td>{employee.name}</td>
-                        <td>{employee.department}</td>
-                        <td>{displayCpf(employee.cpf)}</td>
-                        <td>
+                        <td data-label="Funcionário">
+                          <span>{employee.name}</span>
+                          <span>Código: {employee.registrationCode}</span>
+                        </td>
+                        <td data-label="Dept. / CPF">
+                          <span>{employee.department}</span>
+                          <span>{displayCpf(employee.cpf)}</span>
+                        </td>
+                        <td data-label="Jornada">
                           {displayShift(employee.shift)}
                           {employee.saturdayUntilNoon ? ' · Sáb até 12h' : ''}
                         </td>
-                        <td>{employee.status}</td>
-                        <td>
-                          {employee.status === 'Arquivado'
+                        <td data-label="Situação / Conta">
+                          <span>{employee.status}</span>
+                          <span>Conta: {employee.status === 'Arquivado'
                             ? employee.hasLogin ? 'Bloqueada' : 'Arquivada'
-                            : employee.hasLogin ? 'Vinculada' : 'Sem conta'}
+                            : employee.hasLogin ? 'Vinculada' : 'Sem conta'}</span>
                         </td>
-                        <td>
+                        <td data-label="Ações">
+                          <details className="employee-action-menu">
+                          <summary className="btn secondary" aria-label={`Ações de ${employee.name}`}>Ações</summary>
                           <div className="employee-actions">
                             {employee.status === 'Ativo' ? (
                               <>
@@ -3273,11 +3276,12 @@ export default function DashboardPage() {
                              Excluir
                            </button>
                           </div>
+                          </details>
                         </td>
                       </tr>
                     ))}
                     {!loading && employees.length === 0 ? (
-                      <tr><td colSpan={8} className="empty">Nenhum funcionário cadastrado.</td></tr>
+                      <tr><td colSpan={5} className="empty">Nenhum funcionário cadastrado.</td></tr>
                     ) : null}
                   </tbody>
                 </table>
