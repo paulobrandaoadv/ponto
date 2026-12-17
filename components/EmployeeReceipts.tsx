@@ -24,6 +24,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [receipts, setReceipts] = useState<EmployeeReceipt[]>([]);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [knownEmployees, setKnownEmployees] = useState<Array<{ id: string; name: string }>>([]);
   const [selected, setSelected] = useState<EmployeeReceipt | null>(null);
   const [viewRequest, setViewRequest] = useState(0);
@@ -35,6 +36,7 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
   const [message, setMessage] = useState('');
   const requestId = useRef<string | null>(null);
   const inFlight = useRef(false);
+  const historyRequest = useRef(0);
   const receiptHeadingRef = useRef<HTMLHeadingElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
 
@@ -51,9 +53,13 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
   }, [feedbackRequest]);
 
   const load = useCallback(async () => {
+    const request = ++historyRequest.current;
+    setHistoryLoaded(false);
     if (from && to && from > to) throw new Error('A data inicial deve ser anterior ou igual à final.');
     const data = await fetchEmployeeReceipts(companyId, { employeeId: filterEmployee, from, to });
+    if (request !== historyRequest.current) return;
     setReceipts(data);
+    setHistoryLoaded(true);
     setKnownEmployees((known) => {
       const names = new Map(known.map((item) => [item.id, item.name]));
       data.forEach((item) => names.set(item.employee_id, item.employee_name));
@@ -65,14 +71,17 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
   useEffect(() => {
     if (!companyId) return;
     let active = true;
+    const request = ++historyRequest.current;
+    setHistoryLoaded(false);
     fetchEmployeeReceipts(companyId, {}).then((data) => {
-      if (active) {
+      if (active && request === historyRequest.current) {
         setReceipts(data);
+        setHistoryLoaded(true);
         const names = new Map(data.map((item) => [item.employee_id, item.employee_name]));
         setKnownEmployees(Array.from(names, ([id, name]) => ({ id, name })));
       }
     }).catch((failure: unknown) => {
-      if (active) setError(failure instanceof Error ? failure.message : 'Erro ao consultar recibos.');
+      if (active && request === historyRequest.current) setError(failure instanceof Error ? failure.message : 'Erro ao consultar recibos.');
     });
     return () => { active = false; };
   }, [companyId]);
@@ -174,6 +183,10 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
 
   const employee = employees.find((item) => item.id === employeeId);
   const showReceiptFeedback = Boolean(selected && message === 'Recibo registrado.');
+  const totals = receipts.reduce((result, item) => {
+    if (!item.cancelled_at) result[item.receipt_type] += item.amount_cents;
+    return result;
+  }, { payment: 0, advance: 0 });
   return (
     <div className="panel receipts-panel">
       {!showReceiptFeedback && (error || message) ? <div ref={feedbackRef} tabIndex={-1}>
@@ -240,6 +253,13 @@ export default function EmployeeReceipts({ companyId, employees }: Props) {
         </div>
         <button className="btn secondary" disabled={busy} type="submit">Filtrar</button>
       </form>
+      {historyLoaded && !busy ? <div aria-label="Totais dos recibos exibidos">
+        {Number.isSafeInteger(totals.payment) && Number.isSafeInteger(totals.advance) ? <>
+          <p><strong>Total em recibos de pagamento: {receiptMoney(totals.payment)}</strong></p>
+          <p><strong>Total em recibos de vale: {receiptMoney(totals.advance)}</strong></p>
+          <p className="subtle">Totais dos recibos ativos exibidos; recibos cancelados não são somados.</p>
+        </> : <p role="alert" className="employee-overtime-error">Não foi possível calcular os totais: o valor excede o limite permitido.</p>}
+      </div> : null}
       <div className="table-wrap">
         <table><thead><tr><th>Data</th><th>Funcionário</th><th>Tipo</th><th>Valor</th><th>Situação</th><th>Ação</th></tr></thead>
           <tbody>{receipts.map((item) => <tr key={item.id}>

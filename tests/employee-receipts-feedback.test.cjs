@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function setup({ saveError = null, historyError = false } = {}) {
+function setup({ saveError = null, historyError = false, history = [] } = {}) {
   const slots = [];
   let index = 0;
   let effects = [];
@@ -46,13 +46,16 @@ function setup({ saveError = null, historyError = false } = {}) {
     '@/lib/attendance-time': { attendanceDate: () => '2026-12-09' },
     '@/lib/cpf': { displayCpf: (value) => value },
     '@/lib/employee-receipts': {
-      fetchEmployeeReceipts: async () => {
+      fetchEmployeeReceipts: async (_companyId, filters) => {
         fetchCount++;
         if (historyError && fetchCount > 1) throw new Error('histórico indisponível');
-        return [];
+        return history.filter((item) =>
+          (!filters.employeeId || item.employee_id === filters.employeeId)
+          && (!filters.from || item.receipt_date >= filters.from)
+          && (!filters.to || item.receipt_date <= filters.to));
       },
       receiptDate: (value) => value,
-      receiptMoney: () => 'R$ 150,00',
+      receiptMoney: (value) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value / 100),
     },
     '@/lib/money-words': { receiptMoneyWords: () => 'cento e cinquenta reais' },
     '@/lib/report-payment': { parseHourlyRateCents: (value) => value === '150' ? 15000 : null },
@@ -104,7 +107,28 @@ function setup({ saveError = null, historyError = false } = {}) {
     render();
   }
   render();
-  return { render, find, submit, scrolled, focused };
+  async function filter(employeeId, from, to) {
+    find((node) => node.props.id === 'receipt-filter-employee').props.onChange({ target: { value: employeeId } });
+    find((node) => node.props.id === 'receipt-filter-from').props.onChange({ target: { value: from } });
+    find((node) => node.props.id === 'receipt-filter-to').props.onChange({ target: { value: to } });
+    render();
+    await find((node) => node.type === 'form' && node.props.children?.[1]?.props?.children === 'Filtrar')
+      .props.onSubmit({ preventDefault() {} });
+    render();
+  }
+  function summary() {
+    const node = find((item) => item.props['aria-label'] === 'Totais dos recibos exibidos');
+    const text = [];
+    walk(node, (item) => {
+      if (Array.isArray(item.props?.children)) {
+        text.push(...item.props.children.filter((child) => typeof child === 'string'));
+      } else if (typeof item.props?.children === 'string') {
+        text.push(item.props.children);
+      }
+    });
+    return text.join(' ');
+  }
+  return { render, find, submit, filter, summary, scrolled, focused };
 }
 
 test('after saving, opens the receipt and shows a success message at the focused preview', async () => {
@@ -131,4 +155,35 @@ test('a failed save shows and focuses the error without opening a receipt', asyn
   assert.match(app.find((node) => node.props.role === 'alert').props.children, /erro de conexão.*confira o histórico/);
   assert.deepEqual(app.scrolled, ['div']);
   assert.deepEqual(app.focused, ['div']);
+});
+
+test('history totals follow the applied period and employee filters and exclude cancelled receipts', async () => {
+  const history = [
+    { id: '1', employee_id: 'employee', employee_name: 'Ana', receipt_type: 'payment', amount_cents: 10050, receipt_date: '2026-12-01', cancelled_at: null },
+    { id: '2', employee_id: 'employee', employee_name: 'Ana', receipt_type: 'advance', amount_cents: 2550, receipt_date: '2026-12-02', cancelled_at: null },
+    { id: '3', employee_id: 'employee', employee_name: 'Ana', receipt_type: 'advance', amount_cents: 99900, receipt_date: '2026-12-02', cancelled_at: '2026-12-03' },
+    { id: '4', employee_id: 'other', employee_name: 'Bia', receipt_type: 'payment', amount_cents: 20000, receipt_date: '2026-12-02', cancelled_at: null },
+    { id: '5', employee_id: 'employee', employee_name: 'Ana', receipt_type: 'advance', amount_cents: 5000, receipt_date: '2026-11-30', cancelled_at: null },
+  ];
+  const app = setup({ history });
+  await Promise.resolve();
+  app.render();
+  await app.filter('', '2026-12-01', '2026-12-02');
+  assert.match(app.summary(), /pagamento:\s*R\$\s*300,50/);
+  assert.match(app.summary(), /vale:\s*R\$\s*25,50/);
+  await app.filter('employee', '2026-12-01', '2026-12-02');
+  assert.match(app.summary(), /pagamento:\s*R\$\s*100,50/);
+  assert.match(app.summary(), /vale:\s*R\$\s*25,50/);
+  await app.filter('employee', '2026-12-03', '2026-12-03');
+  assert.match(app.summary(), /pagamento:\s*R\$\s*0,00/);
+  assert.match(app.summary(), /vale:\s*R\$\s*0,00/);
+});
+
+test('does not present totals when the history filter fails', async () => {
+  const app = setup({ historyError: true });
+  await Promise.resolve();
+  app.render();
+  await app.filter('', '2026-12-01', '2026-12-02');
+  assert.throws(() => app.summary(), /Expected element was not rendered/);
+  assert.match(app.find((node) => node.props.role === 'alert').props.children, /histórico indisponível/);
 });
