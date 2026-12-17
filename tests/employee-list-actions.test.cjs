@@ -87,3 +87,11 @@ test('archived and unlinked employees retain their appropriate actions', () => {
   assert.ok(buttons.some((node) => node.props.children === 'Vincular'));
   assert.equal(buttons.find((node) => node.props.children === 'Cadastrar rosto').props.disabled, true);
 });
+
+test('compact employee-list styling does not apply to recent attendance', () => {
+  const recent = source.slice(source.indexOf('<h3>Últimas marcações</h3>'), source.indexOf("{isManager && activeView === 'employees'"));
+  const employees = source.slice(source.indexOf('<h3>Funcionários cadastrados</h3>'));
+  assert.match(employees, /className="table-wrap employees-table-wrap employee-management-table"/);
+  assert.match(recent, /className="table-wrap employees-table-wrap"/);
+  assert.doesNotMatch(recent, /employee-management-table/);
+});

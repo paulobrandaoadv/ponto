@@ -906,27 +906,27 @@ th {
   letter-spacing: 0.04em;
 }
 
-.employees-table-wrap {
+.employee-management-table {
   overflow: visible;
 }
 
-.employees-table-wrap table {
+.employee-management-table table {
   min-width: 0;
   table-layout: fixed;
 }
 
-.employees-table-wrap th,
-.employees-table-wrap td {
+.employee-management-table th,
+.employee-management-table td {
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-.employees-table-wrap th:nth-child(1) { width: 25%; }
-.employees-table-wrap th:nth-child(2) { width: 20%; }
-.employees-table-wrap th:nth-child(3) { width: 24%; }
-.employees-table-wrap th:nth-child(5) { width: 88px; }
+.employee-management-table th:nth-child(1) { width: 25%; }
+.employee-management-table th:nth-child(2) { width: 20%; }
+.employee-management-table th:nth-child(3) { width: 24%; }
+.employee-management-table th:nth-child(5) { width: 88px; }
 
-.employees-table-wrap td > span {
+.employee-management-table td > span {
   display: block;
 }
 
@@ -967,13 +967,17 @@ th {
   box-shadow: var(--shadow);
 }
 
-.employees-table-wrap .employee-actions .btn.compact {
+.employee-management-table .employee-actions .btn.compact {
   min-height: 36px;
   padding: 0.45rem 0.65rem;
   font-size: inherit;
 }
 
 @media (min-width: 981px) {
+  .employees-table-wrap {
+    overflow-x: visible;
+  }
+
   .employees-table-wrap th,
   .employees-table-wrap td {
     padding: 10px 6px;
@@ -1073,15 +1077,15 @@ th {
     min-height: 48px;
   }
 
-  .employees-table-wrap table,
-  .employees-table-wrap tbody,
-  .employees-table-wrap tr,
-  .employees-table-wrap td {
+  .employee-management-table table,
+  .employee-management-table tbody,
+  .employee-management-table tr,
+  .employee-management-table td {
     display: block;
     width: 100%;
   }
 
-  .employees-table-wrap thead {
+  .employee-management-table thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1089,12 +1093,12 @@ th {
     clip-path: inset(50%);
   }
 
-  .employees-table-wrap tr {
+  .employee-management-table tr {
     padding: 10px 0;
     border-bottom: 1px solid var(--line);
   }
 
-  .employees-table-wrap td {
+  .employee-management-table td {
     display: grid;
     grid-template-columns: minmax(100px, 35%) minmax(0, 1fr);
     gap: 2px 10px;
@@ -1102,18 +1106,18 @@ th {
     border: 0;
   }
 
-  .employees-table-wrap td::before {
+  .employee-management-table td::before {
     content: attr(data-label);
     color: var(--muted);
     font-weight: 600;
     grid-row: 1 / span 2;
   }
 
-  .employees-table-wrap td.empty {
+  .employee-management-table td.empty {
     display: block;
   }
 
-  .employees-table-wrap td.empty::before {
+  .employee-management-table td.empty::before {
     content: none;
   }
 }

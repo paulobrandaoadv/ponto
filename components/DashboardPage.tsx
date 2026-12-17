@@ -3077,7 +3077,7 @@ export default function DashboardPage() {
 
             <div className="panel">
               <h3>Funcionários cadastrados</h3>
-              <div className="table-wrap employees-table-wrap">
+              <div className="table-wrap employees-table-wrap employee-management-table">
                 <table>
                   <thead>
                     <tr>
